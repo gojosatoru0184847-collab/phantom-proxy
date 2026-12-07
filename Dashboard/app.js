@@ -128,6 +128,7 @@ function renderRules(rules) {
     subtitle.className = 'feat-sub';
     subtitle.textContent = 'khop ' + rule.hits + ' lan' +
       (rule.feature ? ' · feature ' + rule.feature : '') +
+      (rule.dst ? ' · dst ' + rule.dst : '') +
       (rule.stop ? ' · stop' : '') +
       (rule.offset != null ? ' · offset ' + rule.offset : '');
     info.append(title, subtitle);
@@ -189,6 +190,7 @@ $('btn-rule-add').addEventListener('click', async () => {
     stop: $('rule-stop').checked,
   };
   if ($('rule-feature').value) rule.feature = $('rule-feature').value;
+  if ($('rule-dst').value.trim()) rule.dst = $('rule-dst').value.trim();
   if (rule.action !== 'drop' && rule.action !== 'delay') rule.replace = $('rule-replace').value.trim();
   if (rule.action === 'delay') rule.delay_ms = Number($('rule-delay').value) || 100;
   const offset = $('rule-offset').value.trim();

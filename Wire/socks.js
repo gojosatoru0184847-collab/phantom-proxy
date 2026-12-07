@@ -59,7 +59,7 @@ function createSocksServer(cfg, stats, log, engine) {
 
   function process(dir, data, meta) {
     if (!engine) return { payloads: [data], delays: [0] };
-    const result = engine.apply(dir, data);
+    const result = engine.apply(dir, data, meta && meta.dst ? meta.dst : '');
     engine.capture(dir, data, { proto: 'socks', ...meta, matched: result.matched });
     if (result.matched.length) stats.socks_mutated = (stats.socks_mutated || 0) + 1;
     if (!result.payloads.length) stats.socks_drop = (stats.socks_drop || 0) + 1;

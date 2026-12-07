@@ -37,6 +37,7 @@ function normalizeRule(raw, index) {
     delayMs: action === 'delay' ? Math.max(1, Math.min(2000, Number(raw.delay_ms) || 100)) : 0,
     stop: raw.stop === true,
     feature: typeof raw.feature === 'string' && raw.feature ? raw.feature.slice(0, 40) : null,
+    dst: typeof raw.dst === 'string' ? raw.dst.trim().slice(0, 60) : '',
     enabled: raw.enabled !== false,
   };
 }
@@ -74,7 +75,7 @@ function locate(buf, pattern, offset) {
   return -1;
 }
 
-function applyRules(rules, dir, payload, isFeatureOn = () => true) {
+function applyRules(rules, dir, payload, isFeatureOn = () => true, dst = '') {
   let current = payload;
   const extra = [];
   const delays = [0];
@@ -82,6 +83,7 @@ function applyRules(rules, dir, payload, isFeatureOn = () => true) {
   for (const rule of rules) {
     if (!rule.enabled || (rule.dir !== 'both' && rule.dir !== dir)) continue;
     if (rule.feature && !isFeatureOn(rule.feature)) continue;
+    if (rule.dst && !dst.includes(rule.dst)) continue;
     const size = rule.match.length / 2;
     // collect positions on the buffer as it is now, then patch them all
     const positions = [];
@@ -166,8 +168,8 @@ function createEngine({ limit = 200, rulesFile = null, log = () => {}, isFeature
       persist();
       return [];
     },
-    apply(dir, payload) {
-      const result = applyRules(rules, dir, payload, isFeatureOn);
+    apply(dir, payload, dst = '') {
+      const result = applyRules(rules, dir, payload, isFeatureOn, dst);
       for (const id of result.matched) hits.set(id, (hits.get(id) || 0) + 1);
       return result;
     },

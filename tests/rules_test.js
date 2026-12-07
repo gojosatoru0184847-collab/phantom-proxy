@@ -117,6 +117,11 @@ check('engine: export/import roundtrip', () => {
   assert.equal(rules[1].action, 'drop');
   assert.equal(b.importRules({ nope: 1 }), 0);
 });
+check('dst: rule chi khop dung dich', () => {
+  const rules = [normalizeRule({ match: 'aa', replace: 'bb', dst: '10018' }, 0)];
+  assert.equal(asHex(applyRules(rules, 'c2s', hex('aa'), () => true, '148.222.88.13:10018').payloads[0]), 'bb');
+  assert.equal(asHex(applyRules(rules, 'c2s', hex('aa'), () => true, '1.2.3.4:443').payloads[0]), 'aa');
+});
 check('delay: hoan goi, khong doi byte', () => {
   const rules = [normalizeRule({ match: 'aa', action: 'delay', delay_ms: 300 }, 0)];
   const out = applyRules(rules, 'c2s', hex('aa01'));

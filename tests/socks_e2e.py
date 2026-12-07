@@ -104,6 +104,17 @@ def main():
         assert echoed == bytes.fromhex("78794344"), echoed.hex()
         tcp.close()
 
+        # ---- dst filter + drop: goi khong duoc gui di (kieu freeze) ----
+        api("rules", {"dir": "c2s", "match": "4444", "action": "drop", "dst": ":%d" % ECHO_UDP})
+        client.settimeout(1.0)
+        client.sendto(header + bytes.fromhex("4444"), ("127.0.0.1", SOCKS))
+        try:
+            client.recvfrom(65535)
+            raise AssertionError("le ra phai bi drop")
+        except socket.timeout:
+            pass
+        api("rules", {"id": 2}, method="DELETE")
+
         rules = api("rules")["rules"]
         assert rules[0]["hits"] >= 2, rules
         print("PASS socks: UDP ASSOCIATE + TCP CONNECT qua rule, hits =", rules[0]["hits"])
