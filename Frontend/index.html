@@ -57,11 +57,16 @@
       </select>
       <input id="rule-count" type="number" min="1" max="5" value="1" style="width:64px" aria-label="replay count">
       <input id="rule-offset" type="number" min="0" placeholder="offset" style="width:84px" aria-label="offset">
+      <select id="rule-feature" aria-label="feature"><option value="">always</option></select>
+      <label class="feat-sub" style="display:flex;align-items:center;gap:6px"><input id="rule-stop" type="checkbox"> stop</label>
       <button class="btn" id="btn-rule-add" type="button">Them Rule</button>
     </div>
     <p class="feat-sub" id="rule-status" role="status"></p>
     <div id="rules-list"></div>
     <div class="row-actions">
+      <button class="btn" id="btn-rules-export" type="button">Xuat Rules</button>
+      <button class="btn" id="btn-rules-import" type="button">Nhap Rules</button>
+      <input type="file" id="rules-file" accept="application/json,.json" style="display:none">
       <button class="btn" id="btn-packets-refresh" type="button">Tai Packets</button>
       <button class="btn danger" id="btn-packets-clear" type="button">Xoa Packets</button>
     </div>

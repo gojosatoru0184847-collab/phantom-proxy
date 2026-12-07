@@ -10,10 +10,18 @@ function cleanHex(value) {
   return typeof value === 'string' ? value.replace(/[^0-9a-f]/gi, '').toLowerCase() : '';
 }
 
+// Match pattern: hex bytes, '??' = byte bat ky (wildcard).
+function cleanPattern(value) {
+  if (typeof value !== 'string') return '';
+  const pattern = value.replace(/[^0-9a-f?]/gi, '').toLowerCase();
+  if (!pattern || pattern.length % 2 || /^\?+$/.test(pattern)) return '';
+  return pattern.replace(/\?/g, '?');
+}
+
 function normalizeRule(raw, index) {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
-  const match = cleanHex(raw.match);
-  if (!match || match.length % 2) return null;
+  const match = cleanPattern(raw.match);
+  if (!match) return null;
   const action = ACTIONS.includes(raw.action) ? raw.action : 'replace';
   const replace = cleanHex(raw.replace);
   if (action !== 'drop' && (!replace || replace.length % 2 || replace.length !== match.length)) return null;
@@ -26,6 +34,8 @@ function normalizeRule(raw, index) {
     action,
     replace: action === 'drop' ? '' : replace,
     count: action === 'replay' ? count : 1,
+    stop: raw.stop === true,
+    feature: typeof raw.feature === 'string' && raw.feature ? raw.feature.slice(0, 40) : null,
     enabled: raw.enabled !== false,
   };
 }
@@ -44,40 +54,57 @@ function saveRules(file, rules) {
   fs.writeFileSync(file, JSON.stringify(rules, null, 2) + '\n');
 }
 
-function locate(buf, needle, offset) {
-  const found = buf.indexOf(needle, offset || 0);
-  if (found < 0) return -1;
-  if (offset != null && found !== offset) return -1;
-  return found;
+function matchAt(buf, pattern, index) {
+  if (index + pattern.length / 2 > buf.length) return false;
+  for (let i = 0; i < pattern.length; i += 2) {
+    const pair = pattern.slice(i, i + 2);
+    if (pair === '??') continue;
+    if (buf[index + i / 2] !== parseInt(pair, 16)) return false;
+  }
+  return true;
 }
 
-function applyRules(rules, dir, payload) {
+function locate(buf, pattern, offset) {
+  const size = pattern.length / 2;
+  if (offset != null) return matchAt(buf, pattern, offset) ? offset : -1;
+  for (let i = 0; i + size <= buf.length; i++) {
+    if (matchAt(buf, pattern, i)) return i;
+  }
+  return -1;
+}
+
+function applyRules(rules, dir, payload, isFeatureOn = () => true) {
   let current = payload;
   const extra = [];
   const matched = [];
   for (const rule of rules) {
     if (!rule.enabled || (rule.dir !== 'both' && rule.dir !== dir)) continue;
-    const needle = Buffer.from(rule.match, 'hex');
-    let index = locate(current, needle, rule.offset);
-    if (index < 0) continue;
+    if (rule.feature && !isFeatureOn(rule.feature)) continue;
+    const size = rule.match.length / 2;
+    // collect positions on the buffer as it is now, then patch them all
+    const positions = [];
+    let index = locate(current, rule.match, rule.offset);
+    while (index >= 0) {
+      positions.push(index);
+      if (rule.offset != null) break;
+      index = locate(current, rule.match, index + size);
+    }
+    if (!positions.length) continue;
     matched.push(rule.id);
     if (rule.action === 'drop') return { payloads: [], matched };
     const replacement = Buffer.from(rule.replace, 'hex');
     const out = Buffer.from(current);
-    while (index >= 0) {
-      replacement.copy(out, index);
-      if (rule.offset != null) break;
-      index = out.indexOf(needle, index + needle.length);
-    }
+    for (const pos of positions) replacement.copy(out, pos);
     current = out;
     if (rule.action === 'replay') {
       for (let n = 1; n < rule.count; n++) extra.push(Buffer.from(current));
     }
+    if (rule.stop) break;
   }
   return { payloads: [current, ...extra], matched };
 }
 
-function createEngine({ limit = 200, rulesFile = null, log = () => {} } = {}) {
+function createEngine({ limit = 200, rulesFile = null, log = () => {}, isFeatureOn = () => true } = {}) {
   let rules = rulesFile ? loadRules(rulesFile) : [];
   let nextId = rules.reduce((max, rule) => Math.max(max, rule.id), 0) + 1;
   const packets = [];
@@ -130,12 +157,35 @@ function createEngine({ limit = 200, rulesFile = null, log = () => {} } = {}) {
       return [];
     },
     apply(dir, payload) {
-      const result = applyRules(rules, dir, payload);
+      const result = applyRules(rules, dir, payload, isFeatureOn);
       for (const id of result.matched) hits.set(id, (hits.get(id) || 0) + 1);
       return result;
     },
+    exportRules() {
+      return JSON.stringify(rules.map(({ id, ...rest }) => rest), null, 2) + '\n';
+    },
+    importRules(raw) {
+      const list = Array.isArray(raw) ? raw : (raw && Array.isArray(raw.rules) ? raw.rules : null);
+      if (!list) return 0;
+      let imported = 0;
+      for (const item of list) {
+        const rule = normalizeRule({ ...item, id: nextId }, rules.length);
+        if (!rule) continue;
+        nextId += 1;
+        rules.push(rule);
+        imported += 1;
+      }
+      if (imported) persist();
+      return imported;
+    },
     capture,
-    packets: () => packets.map(packet => ({ ...packet })),
+    packets(filter = {}) {
+      let list = packets.map(packet => ({ ...packet }));
+      if (filter.dir) list = list.filter(packet => packet.dir === filter.dir);
+      const limit = Number(filter.limit);
+      if (Number.isSafeInteger(limit) && limit > 0) list = list.slice(-limit);
+      return list;
+    },
     clearPackets() {
       packets.length = 0;
     },

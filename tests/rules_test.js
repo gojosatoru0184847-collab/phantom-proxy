@@ -70,6 +70,61 @@ check('enabled=false: bo qua', () => {
   const rules = [normalizeRule({ match: 'aa', replace: 'bb', enabled: false }, 0)];
   assert.equal(asHex(applyRules(rules, 'c2s', hex('aa')).payloads[0]), 'aa');
 });
+check('mask ?? : byte bat ky', () => {
+  const rules = [normalizeRule({ match: 'aa??cc', replace: '112233' }, 0)];
+  const out = applyRules(rules, 'c2s', hex('aa55cc'));
+  assert.equal(asHex(out.payloads[0]), '112233');
+  assert.equal(applyRules(rules, 'c2s', hex('aa55dd')).matched.length, 0);
+});
+check('mask ?? : chi match hex dung', () => {
+  const rules = [normalizeRule({ match: '?e?d', replace: '00000000' }, 0)];
+  assert.equal(applyRules(rules, 'c2s', hex('aa0ebb0d')).matched.length, 1);
+  assert.equal(applyRules(rules, 'c2s', hex('aa0ebb0e')).matched.length, 0);
+});
+check('stop: dung xu ly rule sau', () => {
+  const r1 = normalizeRule({ match: 'aa', replace: 'bb', stop: true }, 0);
+  const r2 = normalizeRule({ match: 'bb', replace: 'cc' }, 1);
+  assert.equal(asHex(applyRules([r1, r2], 'c2s', hex('aa')).payloads[0]), 'bb');
+  r1.stop = false;
+  assert.equal(asHex(applyRules([r1, r2], 'c2s', hex('aa')).payloads[0]), 'cc');
+});
+check('feature gate: rule chi chay khi feature ON', () => {
+  const rules = [normalizeRule({ match: 'aa', replace: 'bb', feature: 'aimbot' }, 0)];
+  const off = applyRules(rules, 'c2s', hex('aa'), () => false);
+  assert.equal(asHex(off.payloads[0]), 'aa');
+  const on = applyRules(rules, 'c2s', hex('aa'), name => name === 'aimbot');
+  assert.equal(asHex(on.payloads[0]), 'bb');
+});
+check('engine: feature gate noi tu dong', () => {
+  const enabled = new Set();
+  const engine = createEngine({ isFeatureOn: name => enabled.has(name) });
+  engine.add({ match: 'aa', replace: 'bb', feature: 'speed' });
+  assert.equal(asHex(engine.apply('c2s', hex('aa')).payloads[0]), 'aa');
+  enabled.add('speed');
+  assert.equal(asHex(engine.apply('c2s', hex('aa')).payloads[0]), 'bb');
+});
+check('engine: export/import roundtrip', () => {
+  const a = createEngine();
+  a.add({ match: 'aa', replace: 'bb', dir: 's2c', feature: 'moco' });
+  a.add({ match: 'cc', action: 'drop' });
+  const dump = a.exportRules();
+  const b = createEngine();
+  assert.equal(b.importRules(JSON.parse(dump)), 2);
+  const rules = b.list();
+  assert.equal(rules[0].match, 'aa');
+  assert.equal(rules[0].dir, 's2c');
+  assert.equal(rules[0].feature, 'moco');
+  assert.equal(rules[1].action, 'drop');
+  assert.equal(b.importRules({ nope: 1 }), 0);
+});
+check('engine: packets loc dir + limit', () => {
+  const engine = createEngine({ limit: 10 });
+  engine.capture('c2s', Buffer.from([1]));
+  engine.capture('s2c', Buffer.from([2]));
+  engine.capture('c2s', Buffer.from([3]));
+  assert.equal(engine.packets({ dir: 'c2s' }).length, 2);
+  assert.equal(engine.packets({ limit: 1 })[0].hex, '03');
+});
 check('engine: add/remove/reset + luu file', () => {
   const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'phantom-rules-')), 'rules.json');
   const engine = createEngine({ rulesFile: file });

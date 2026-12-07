@@ -29,6 +29,12 @@ function log(message, level = '') {
 function renderFeatures(features) {
   const list = $('features-list');
   list.replaceChildren();
+  const featureSelect = $('rule-feature');
+  if (featureSelect) {
+    const keep = featureSelect.value;
+    featureSelect.replaceChildren(new Option('always', ''), ...Object.keys(features).map(name => new Option(name, name)));
+    featureSelect.value = keep && (keep in features) ? keep : '';
+  }
   for (const [name, enabled] of Object.entries(features)) {
     featureState[name] = enabled;
     const capture = captures.find(item => item.feature === name);
@@ -118,7 +124,10 @@ function renderRules(rules) {
       (rule.action === 'drop' ? ' -> drop' : ' -> ' + rule.replace + ' (' + rule.action + (rule.count > 1 ? ' x' + rule.count : '') + ')');
     const subtitle = document.createElement('div');
     subtitle.className = 'feat-sub';
-    subtitle.textContent = 'khop ' + rule.hits + ' lan' + (rule.offset != null ? ' · offset ' + rule.offset : '');
+    subtitle.textContent = 'khop ' + rule.hits + ' lan' +
+      (rule.feature ? ' · feature ' + rule.feature : '') +
+      (rule.stop ? ' · stop' : '') +
+      (rule.offset != null ? ' · offset ' + rule.offset : '');
     info.append(title, subtitle);
     const actions = document.createElement('div');
     actions.style.display = 'flex';
@@ -175,7 +184,9 @@ $('btn-rule-add').addEventListener('click', async () => {
     match: $('rule-match').value.trim(),
     action: $('rule-action').value,
     count: Number($('rule-count').value) || 1,
+    stop: $('rule-stop').checked,
   };
+  if ($('rule-feature').value) rule.feature = $('rule-feature').value;
   if (rule.action !== 'drop') rule.replace = $('rule-replace').value.trim();
   const offset = $('rule-offset').value.trim();
   if (offset !== '') rule.offset = Number(offset);
@@ -193,6 +204,22 @@ $('btn-rule-add').addEventListener('click', async () => {
   finally { $('btn-rule-add').disabled = false; }
 });
 $('btn-packets-refresh').addEventListener('click', loadPackets);
+$('btn-rules-export').addEventListener('click', () => window.open('/api/v1/rules/export', '_blank'));
+$('btn-rules-import').addEventListener('click', () => $('rules-file').click());
+$('rules-file').addEventListener('change', async event => {
+  const file = event.target.files[0];
+  if (!file) return;
+  try {
+    const data = JSON.parse(await file.text());
+    const result = await api('rules/import', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(data),
+    });
+    $('rule-status').textContent = 'da nhap ' + result.imported + ' rule';
+    renderRules(result.rules);
+  } catch (error) { $('rule-status').textContent = error.message; }
+  event.target.value = '';
+});
 $('btn-packets-clear').addEventListener('click', async () => {
   try { await api('packets/clear', { method: 'POST' }); await loadPackets(); }
   catch (error) { $('packets-box').textContent = error.message; }

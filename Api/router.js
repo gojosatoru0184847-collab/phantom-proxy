@@ -56,7 +56,9 @@ function createRouter(cfg, features, stats, connections, log, engine) {
 
   async function handle(req, res) {
     stats.http_req++;
-    const route = new URL(req.url, 'http://localhost').pathname;
+    const parsed = new URL(req.url, 'http://localhost');
+    const route = parsed.pathname;
+    const query = parsed.searchParams;
     const method = req.method;
     if (method === 'OPTIONS') {
       res.writeHead(204, {
@@ -140,11 +142,29 @@ function createRouter(cfg, features, stats, connections, log, engine) {
     }
     // ---- captured packet ring (original bytes before the rules) ----
     if (method === 'GET' && route === '/api/v1/packets')
-      return send(res, 200, { packets: engine.packets() });
+      return send(res, 200, { packets: engine.packets({ dir: query.get('dir') || undefined, limit: query.get('limit') || undefined }) });
     if (method === 'POST' && route === '/api/v1/packets/clear') {
       if (!auth(req, res)) return;
       engine.clearPackets();
       return send(res, 200, { ok: true });
+    }
+    // ---- export / import the whole rule set as JSON ----
+    if (method === 'GET' && route === '/api/v1/rules/export') {
+      const body = Buffer.from(engine.exportRules());
+      res.writeHead(200, {
+        'Content-Type': 'application/json; charset=utf-8',
+        'Content-Disposition': 'attachment; filename="phantom-rules.json"',
+        'Content-Length': body.length,
+        'Access-Control-Allow-Origin': '*',
+      });
+      return res.end(body);
+    }
+    if (method === 'POST' && route === '/api/v1/rules/import') {
+      if (!auth(req, res)) return;
+      const data = await readJson(req);
+      const imported = engine.importRules(data);
+      broadcast('rules', { rules: engine.list() });
+      return send(res, 200, { imported, rules: engine.list() });
     }
     if (method === 'GET' && route === '/api/v1/captures') {
       const captures = features.names.map(feature => {

@@ -150,15 +150,18 @@ curl -X POST http://127.0.0.1:8080/api/v1/rules \
 | Field | Giá trị |
 | --- | --- |
 | dir | `c2s` (client→server), `s2c` (server→client), `both` |
-| match | chuỗi hex cần khớp |
+| match | chuỗi hex cần khớp, `??` = byte bất kỳ (vd `aa??cc`) |
 | offset | chỉ khớp đúng vị trí byte này (tuỳ chọn) |
 | action | `replace` (cùng độ dài), `drop`, `replay` |
 | count | số lần gửi lại cho `replay` (1-5) |
+| stop | `true` = dừng áp rule sau khi rule này khớp |
+| feature | chỉ chạy khi toggle feature tương ứng đang BẬT |
 | enabled | `false` để tạm tắt |
 
 API: `GET /api/v1/rules` · `POST /api/v1/rules` · `DELETE /api/v1/rules {"id":1}` ·
-`POST /api/v1/rules/reset` · `GET /api/v1/packets` (200 gói gần nhất, hex gốc
-trước khi sửa) · `POST /api/v1/packets/clear`.
+`POST /api/v1/rules/reset` · `POST /api/v1/rules/toggle` · `GET /api/v1/rules/export` ·
+`POST /api/v1/rules/import` · `GET /api/v1/packets?dir=c2s&limit=50` (hex gốc trước khi sửa) ·
+`POST /api/v1/packets/clear`.
 
 Dashboard có mục **Packet Rules**: thêm / bật-tắt / xoá rule và xem packet capture trực tiếp.
 
