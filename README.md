@@ -172,6 +172,24 @@ capture được. Toolchain cho việc đó nằm ở `tests/rules_test.js` và
 Lưu ý: engine rule hiện chỉ có ở runtime Node.js (>=18). Runtime Python
 vẫn chạy relay/dashboard nhưng không áp dụng rule.
 
+## SOCKS5 front (để Xray chuyển traffic vào Phantom)
+
+Phantom nghe SOCKS5 tại `SOCKS_BIND:SOCKS_PORT` (mặc định `127.0.0.1:9101`),
+hỗ trợ **TCP CONNECT** và **UDP ASSOCIATE**. Xray (hoặc app khác) trỏ outbound
+vào đây thì giữ nguyên đích đến từng gói, Phantom áp rule rồi mới forward.
+
+```json
+"outbounds": [
+  { "protocol": "socks", "settings": { "servers": [ { "address": "127.0.0.1", "port": 9101 } ] } }
+]
+```
+
+```bash
+# trong /opt/phantom/.env
+SOCKS_BIND=127.0.0.1
+SOCKS_PORT=9101
+```
+
 ## Had fungsi yang dibawa oleh source
 
 Toggle menyimpan status dalam memori dan menghantar perubahan melalui SSE.
