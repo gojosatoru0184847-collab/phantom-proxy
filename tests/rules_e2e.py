@@ -85,6 +85,16 @@ def main():
         assert any(p["dir"] == "c2s" and p["matched"] == [1] for p in packets), packets
         api("rules", {"id": 1}, method="DELETE")
         assert api("rules")["rules"] == []
+
+        # ---- delay: do tre thuc te qua relay ----
+        api("rules", {"dir": "c2s", "match": "1111", "action": "delay", "delay_ms": 300})
+        start = time.time()
+        client.sendto(bytes.fromhex("41111110"), ("127.0.0.1", UDP_RELAY))
+        client.recvfrom(65535)
+        elapsed = time.time() - start
+        assert elapsed >= 0.25, elapsed
+        api("rules", {"id": 2}, method="DELETE")
+        print("PASS e2e delay: %.2fs (>= 0.3s dat)" % elapsed)
         print("PASS e2e: rule replace goi UDP that, khong match thi giu nguyen, capture + delete OK")
     finally:
         stop.set()

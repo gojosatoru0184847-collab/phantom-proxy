@@ -121,7 +121,9 @@ function renderRules(rules) {
     const title = document.createElement('div');
     title.className = 'feat-name';
     title.textContent = '#' + rule.id + ' ' + rule.dir + ' ' + rule.match +
-      (rule.action === 'drop' ? ' -> drop' : ' -> ' + rule.replace + ' (' + rule.action + (rule.count > 1 ? ' x' + rule.count : '') + ')');
+      (rule.action === 'drop' ? ' -> drop'
+        : rule.action === 'delay' ? ' -> delay ' + rule.delayMs + 'ms'
+        : ' -> ' + rule.replace + ' (' + rule.action + (rule.count > 1 ? ' x' + rule.count : '') + ')');
     const subtitle = document.createElement('div');
     subtitle.className = 'feat-sub';
     subtitle.textContent = 'khop ' + rule.hits + ' lan' +
@@ -187,7 +189,8 @@ $('btn-rule-add').addEventListener('click', async () => {
     stop: $('rule-stop').checked,
   };
   if ($('rule-feature').value) rule.feature = $('rule-feature').value;
-  if (rule.action !== 'drop') rule.replace = $('rule-replace').value.trim();
+  if (rule.action !== 'drop' && rule.action !== 'delay') rule.replace = $('rule-replace').value.trim();
+  if (rule.action === 'delay') rule.delay_ms = Number($('rule-delay').value) || 100;
   const offset = $('rule-offset').value.trim();
   if (offset !== '') rule.offset = Number(offset);
   $('btn-rule-add').disabled = true;

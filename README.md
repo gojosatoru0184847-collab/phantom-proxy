@@ -152,7 +152,8 @@ curl -X POST http://127.0.0.1:8080/api/v1/rules \
 | dir | `c2s` (client→server), `s2c` (server→client), `both` |
 | match | chuỗi hex cần khớp, `??` = byte bất kỳ (vd `aa??cc`) |
 | offset | chỉ khớp đúng vị trí byte này (tuỳ chọn) |
-| action | `replace` (cùng độ dài), `drop`, `replay` |
+| action | `replace` (cùng độ dài), `drop`, `replay`, `delay` |
+| delay_ms | độ trễ cho `delay` (1-2000 ms, cộng dồn nếu nhiều rule) |
 | count | số lần gửi lại cho `replay` (1-5) |
 | stop | `true` = dừng áp rule sau khi rule này khớp |
 | feature | chỉ chạy khi toggle feature tương ứng đang BẬT |
@@ -188,6 +189,7 @@ vào đây thì giữ nguyên đích đến từng gói, Phantom áp rule rồi 
 # trong /opt/phantom/.env
 SOCKS_BIND=127.0.0.1
 SOCKS_PORT=9101
+CAPTURE_LIMIT=200   # so goi capture giu lai (toi da 20000)
 ```
 
 ## Had fungsi yang dibawa oleh source

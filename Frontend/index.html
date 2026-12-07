@@ -53,9 +53,10 @@
       <input id="rule-match" placeholder="match hex (vd aabbcc)" aria-label="match hex">
       <input id="rule-replace" placeholder="replace hex (cung do dai)" aria-label="replace hex">
       <select id="rule-action" aria-label="action">
-        <option value="replace">replace</option><option value="drop">drop</option><option value="replay">replay</option>
+        <option value="replace">replace</option><option value="drop">drop</option><option value="replay">replay</option><option value="delay">delay</option>
       </select>
       <input id="rule-count" type="number" min="1" max="5" value="1" style="width:64px" aria-label="replay count">
+      <input id="rule-delay" type="number" min="1" max="2000" placeholder="delay ms" style="width:90px" aria-label="delay ms">
       <input id="rule-offset" type="number" min="0" placeholder="offset" style="width:84px" aria-label="offset">
       <select id="rule-feature" aria-label="feature"><option value="">always</option></select>
       <label class="feat-sub" style="display:flex;align-items:center;gap:6px"><input id="rule-stop" type="checkbox"> stop</label>

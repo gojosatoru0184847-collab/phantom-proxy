@@ -117,6 +117,18 @@ check('engine: export/import roundtrip', () => {
   assert.equal(rules[1].action, 'drop');
   assert.equal(b.importRules({ nope: 1 }), 0);
 });
+check('delay: hoan goi, khong doi byte', () => {
+  const rules = [normalizeRule({ match: 'aa', action: 'delay', delay_ms: 300 }, 0)];
+  const out = applyRules(rules, 'c2s', hex('aa01'));
+  assert.equal(out.payloads.length, 1);
+  assert.equal(out.delays[0], 300);
+  assert.equal(asHex(out.payloads[0]), 'aa01');
+});
+check('delay: cong don nhieu rule', () => {
+  const rules = [normalizeRule({ match: 'aa', action: 'delay', delay_ms: 300 }, 0),
+                 normalizeRule({ match: 'aa', action: 'delay', delay_ms: 200 }, 1)];
+  assert.equal(applyRules(rules, 'c2s', hex('aa')).delays[0], 500);
+});
 check('engine: packets loc dir + limit', () => {
   const engine = createEngine({ limit: 10 });
   engine.capture('c2s', Buffer.from([1]));

@@ -5,12 +5,19 @@ function createTcpRelay(cfg, stats, log, engine) {
   const sessions = new Set();
 
   function process(dir, data) {
-    if (!engine) return [data];
+    if (!engine) return { payloads: [data], delays: [0] };
     const result = engine.apply(dir, data);
     engine.capture(dir, data, { matched: result.matched });
     if (result.matched.length) stats.tcp_mutated = (stats.tcp_mutated || 0) + 1;
     if (!result.payloads.length) stats.tcp_drop = (stats.tcp_drop || 0) + 1;
-    return result.payloads;
+    return result;
+  }
+  function writeAll(sock, result) {
+    result.payloads.forEach((payload, i) => {
+      const delay = result.delays[i] || 0;
+      if (delay > 0) setTimeout(() => sock.write(payload), delay).unref();
+      else sock.write(payload);
+    });
   }
 
   const server = net.createServer({ allowHalfOpen: true }, client => {
@@ -40,11 +47,11 @@ function createTcpRelay(cfg, stats, log, engine) {
     // Manual piping so every chunk passes the rules; half-close is preserved.
     client.on('data', data => {
       stats.tcp_rx += data.length;
-      for (const payload of process('c2s', data)) upstream.write(payload);
+      writeAll(upstream, process('c2s', data));
     });
     upstream.on('data', data => {
       stats.tcp_tx += data.length;
-      for (const payload of process('s2c', data)) client.write(payload);
+      writeAll(client, process('s2c', data));
     });
     client.on('end', () => upstream.end());
     upstream.on('end', () => client.end());

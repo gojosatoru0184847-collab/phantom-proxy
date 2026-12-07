@@ -24,7 +24,7 @@ function main() {
     if (!fs.existsSync(path.join(cfg.root, file))) throw new Error('Fail diperlukan: ' + file);
   }
   const stats = { udp_rx: 0, udp_tx: 0, tcp_rx: 0, tcp_tx: 0, udp_drop: 0, tcp_drop: 0, udp_mutated: 0, tcp_mutated: 0, socks_drop: 0, socks_mutated: 0, http_req: 0, start: Date.now() };
-  const engine = createEngine({ rulesFile: cfg.rulesFile, log, isFeatureOn: name => features.snapshot()[name] === true });
+  const engine = createEngine({ limit: cfg.captureLimit, rulesFile: cfg.rulesFile, log, isFeatureOn: name => features.snapshot()[name] === true });
   const udp = createUdpRelay(cfg, stats, log, engine);
   const tcp = createTcpRelay(cfg, stats, log, engine);
   const socks = createSocksServer(cfg, stats, log, engine);

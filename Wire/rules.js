@@ -3,7 +3,7 @@
 // Rules never change payload length for replace/replay, so game framing survives.
 const fs = require('node:fs');
 
-const ACTIONS = ['drop', 'replace', 'replay'];
+const ACTIONS = ['drop', 'replace', 'replay', 'delay'];
 const DIRECTIONS = ['c2s', 's2c', 'both'];
 
 function cleanHex(value) {
@@ -24,7 +24,7 @@ function normalizeRule(raw, index) {
   if (!match) return null;
   const action = ACTIONS.includes(raw.action) ? raw.action : 'replace';
   const replace = cleanHex(raw.replace);
-  if (action !== 'drop' && (!replace || replace.length % 2 || replace.length !== match.length)) return null;
+  if ((action === 'replace' || action === 'replay') && (!replace || replace.length % 2 || replace.length !== match.length)) return null;
   const count = Math.max(1, Math.min(5, Number(raw.count) || 1));
   return {
     id: Number.isInteger(raw.id) && raw.id > 0 ? raw.id : index + 1,
@@ -32,8 +32,9 @@ function normalizeRule(raw, index) {
     match,
     offset: Number.isInteger(raw.offset) && raw.offset >= 0 ? raw.offset : null,
     action,
-    replace: action === 'drop' ? '' : replace,
+    replace: action === 'drop' || action === 'delay' ? '' : replace,
     count: action === 'replay' ? count : 1,
+    delayMs: action === 'delay' ? Math.max(1, Math.min(2000, Number(raw.delay_ms) || 100)) : 0,
     stop: raw.stop === true,
     feature: typeof raw.feature === 'string' && raw.feature ? raw.feature.slice(0, 40) : null,
     enabled: raw.enabled !== false,
@@ -76,6 +77,7 @@ function locate(buf, pattern, offset) {
 function applyRules(rules, dir, payload, isFeatureOn = () => true) {
   let current = payload;
   const extra = [];
+  const delays = [0];
   const matched = [];
   for (const rule of rules) {
     if (!rule.enabled || (rule.dir !== 'both' && rule.dir !== dir)) continue;
@@ -91,17 +93,25 @@ function applyRules(rules, dir, payload, isFeatureOn = () => true) {
     }
     if (!positions.length) continue;
     matched.push(rule.id);
-    if (rule.action === 'drop') return { payloads: [], matched };
+    if (rule.action === 'drop') return { payloads: [], delays: [], matched };
+    if (rule.action === 'delay') {
+      delays[0] += rule.delayMs;
+      if (rule.stop) break;
+      continue;
+    }
     const replacement = Buffer.from(rule.replace, 'hex');
     const out = Buffer.from(current);
     for (const pos of positions) replacement.copy(out, pos);
     current = out;
     if (rule.action === 'replay') {
-      for (let n = 1; n < rule.count; n++) extra.push(Buffer.from(current));
+      for (let n = 1; n < rule.count; n++) {
+        extra.push(Buffer.from(current));
+        delays.push(0);
+      }
     }
     if (rule.stop) break;
   }
-  return { payloads: [current, ...extra], matched };
+  return { payloads: [current, ...extra], delays, matched };
 }
 
 function createEngine({ limit = 200, rulesFile = null, log = () => {}, isFeatureOn = () => true } = {}) {

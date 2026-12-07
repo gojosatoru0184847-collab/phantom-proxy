@@ -44,6 +44,7 @@ function config() {
     rulesFile: path.resolve(ROOT, process.env.RULES_FILE || 'Server/rules.json'),
     socksPort: integer('SOCKS_PORT', 9101),
     socksHost: process.env.SOCKS_BIND || '127.0.0.1',
+    captureLimit: integer('CAPTURE_LIMIT', 200, 20000),
   };
   if (result.httpPort === result.tcpPort)
     throw new Error('HTTP_PORT dan TCP_PORT mesti berbeza');

@@ -58,12 +58,19 @@ function createSocksServer(cfg, stats, log, engine) {
   const control = new Set();
 
   function process(dir, data, meta) {
-    if (!engine) return [data];
+    if (!engine) return { payloads: [data], delays: [0] };
     const result = engine.apply(dir, data);
     engine.capture(dir, data, { proto: 'socks', ...meta, matched: result.matched });
     if (result.matched.length) stats.socks_mutated = (stats.socks_mutated || 0) + 1;
     if (!result.payloads.length) stats.socks_drop = (stats.socks_drop || 0) + 1;
-    return result.payloads;
+    return result;
+  }
+  function writeAll(sock, result) {
+    result.payloads.forEach((payload, i) => {
+      const delay = result.delays[i] || 0;
+      if (delay > 0) setTimeout(() => sock.write(payload), delay).unref();
+      else sock.write(payload);
+    });
   }
 
   // ---- UDP ASSOCIATE data plane ----
@@ -81,12 +88,14 @@ function createSocksServer(cfg, stats, log, engine) {
       session = { socket, ready: false, queue: [], timer: null };
       udpSessions.set(key, session);
       socket.on('message', reply => {
-        for (const out of process('s2c', reply, { dst: dest.host + ':' + dest.port })) {
+        const replyResult = process('s2c', reply, { dst: dest.host + ':' + dest.port });
+        replyResult.payloads.forEach((out, i) => {
           const packet = Buffer.concat([Buffer.from([0, 0, 0]), addressBytes(dest.host, dest.port), out]);
-          udp.send(packet, remote.port, remote.address, error => {
-            if (!error) stats.udp_tx++;
-          });
-        }
+          const send = () => udp.send(packet, remote.port, remote.address, error => { if (!error) stats.udp_tx++; });
+          const delay = replyResult.delays[i] || 0;
+          if (delay > 0) setTimeout(send, delay).unref();
+          else send();
+        });
       });
       socket.on('error', error => {
         log('warn', 'SOCKS UDP upstream: ' + error.message);
@@ -106,10 +115,15 @@ function createSocksServer(cfg, stats, log, engine) {
       try { session.socket.close(); } catch {}
     }, cfg.idleMs);
     session.timer.unref();
-    for (const out of process('c2s', payload, { dst: dest.host + ':' + dest.port })) {
-      if (session.ready) session.socket.send(out, error => { if (!error) stats.udp_tx++; });
-      else session.queue.push(Buffer.from(out));
-    }
+    const result = process('c2s', payload, { dst: dest.host + ':' + dest.port });
+    result.payloads.forEach((out, i) => {
+      const delay = result.delays[i] || 0;
+      if (session.ready) {
+        const send = () => session.socket.send(out, error => { if (!error) stats.udp_tx++; });
+        if (delay > 0) setTimeout(send, delay).unref();
+        else send();
+      } else session.queue.push(Buffer.from(out));
+    });
   });
 
   // ---- TCP: handshake, CONNECT, UDP ASSOCIATE control ----
@@ -155,11 +169,11 @@ function createSocksServer(cfg, stats, log, engine) {
           reply(REPLY.ok, '0.0.0.0', 0);
           client.on('data', data => {
             stats.tcp_rx += data.length;
-            for (const out of process('c2s', data, { dst: dest.host + ':' + dest.port })) upstream.write(out);
+            writeAll(upstream, process('c2s', data, { dst: dest.host + ':' + dest.port }));
           });
           upstream.on('data', data => {
             stats.tcp_tx += data.length;
-            for (const out of process('s2c', data, { dst: dest.host + ':' + dest.port })) client.write(out);
+            writeAll(client, process('s2c', data, { dst: dest.host + ':' + dest.port }));
           });
           client.on('end', () => upstream.end());
           upstream.on('end', () => client.end());

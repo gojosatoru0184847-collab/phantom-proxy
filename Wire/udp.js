@@ -8,12 +8,12 @@ function createUdpRelay(cfg, stats, log, engine) {
 
   // Run one datagram through the rule engine; capture the original bytes.
   function process(dir, data) {
-    if (!engine) return [data];
+    if (!engine) return { payloads: [data], delays: [0] };
     const result = engine.apply(dir, data);
     engine.capture(dir, data, { matched: result.matched });
     if (result.matched.length) stats.udp_mutated = (stats.udp_mutated || 0) + 1;
     if (!result.payloads.length) stats.udp_drop = (stats.udp_drop || 0) + 1;
-    return result.payloads;
+    return result;
   }
 
   function remove(key, session) {
@@ -39,8 +39,8 @@ function createUdpRelay(cfg, stats, log, engine) {
   server.on('message', (data, remote) => {
     if (stopping || data.length > 65507) return;
     stats.udp_rx++;
-    const payloads = process('c2s', data);
-    if (!payloads.length) return;
+    const result = process('c2s', data);
+    if (!result.payloads.length) return;
     const key = remote.address + ':' + remote.port;
     let session = sessions.get(key);
     if (!session) {
@@ -54,11 +54,15 @@ function createUdpRelay(cfg, stats, log, engine) {
       session.socket.on('message', reply => {
         if (stopping || sessions.get(key) !== session) return;
         refresh(key, session);
-        for (const payload of process('s2c', reply)) {
-          server.send(payload, remote.port, remote.address, error => {
+        const replyResult = process('s2c', reply);
+        replyResult.payloads.forEach((payload, i) => {
+          const go = () => server.send(payload, remote.port, remote.address, error => {
             if (!error) stats.udp_tx++;
           });
-        }
+          const delay = replyResult.delays[i] || 0;
+          if (delay > 0) setTimeout(go, delay).unref();
+          else go();
+        });
       });
       // One upstream socket per client; replies are never broadcast.
       session.socket.connect(cfg.relayUdp, cfg.relayHost, () => {
@@ -70,13 +74,16 @@ function createUdpRelay(cfg, stats, log, engine) {
       });
     }
     refresh(key, session);
-    for (const payload of payloads) {
-      if (session.ready) forward(session, payload);
-      else if (session.bytes + payload.length <= 1048576) {
+    result.payloads.forEach((payload, i) => {
+      const delay = result.delays[i] || 0;
+      if (session.ready) {
+        if (delay > 0) setTimeout(() => forward(session, payload), delay).unref();
+        else forward(session, payload);
+      } else if (session.bytes + payload.length <= 1048576) {
         session.queue.push(Buffer.from(payload));
         session.bytes += payload.length;
       }
-    }
+    });
   });
   return {
     server,
