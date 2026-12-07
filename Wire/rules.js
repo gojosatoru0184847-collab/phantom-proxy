@@ -25,7 +25,8 @@ function normalizeRule(raw, index) {
   if (!match && !dst) return null;
   const action = ACTIONS.includes(raw.action) ? raw.action : 'replace';
   const replace = cleanHex(raw.replace);
-  if ((action === 'replace' || action === 'replay') && (!match || !replace || replace.length % 2 || replace.length !== match.length)) return null;
+  if (action === 'replace' && (!match || !replace || replace.length % 2 || replace.length !== match.length)) return null;
+  if (action === 'replay' && match && (!replace || replace.length % 2 || replace.length !== match.length)) return null;
   const count = Math.max(1, Math.min(5, Number(raw.count) || 1));
   return {
     id: Number.isInteger(raw.id) && raw.id > 0 ? raw.id : index + 1,
@@ -123,8 +124,18 @@ function applyRules(rules, dir, payload, isFeatureOn = () => true, dst = '') {
   return { payloads: [current, ...extra], delays, matched };
 }
 
-function createEngine({ limit = 200, rulesFile = null, log = () => {}, isFeatureOn = () => true } = {}) {
+function createEngine({ limit = 200, rulesFile = null, log = () => {}, isFeatureOn = () => true, profiles = {} } = {}) {
   let rules = rulesFile ? loadRules(rulesFile) : [];
+  // Profile mac dinh theo feature: chi chay khi feature tuong ung BAT.
+  const profileRules = [];
+  let profileId = 900001;
+  for (const [feature, list] of Object.entries(profiles)) {
+    if (!Array.isArray(list)) continue;
+    for (const raw of list) {
+      const rule = normalizeRule({ ...raw, id: profileId++, feature }, profileRules.length);
+      if (rule) profileRules.push(rule);
+    }
+  }
   let nextId = rules.reduce((max, rule) => Math.max(max, rule.id), 0) + 1;
   const packets = [];
   const hits = new Map();
@@ -175,8 +186,9 @@ function createEngine({ limit = 200, rulesFile = null, log = () => {}, isFeature
       persist();
       return [];
     },
+    profiles: () => profileRules.map(rule => ({ ...rule })),
     apply(dir, payload, dst = '') {
-      const result = applyRules(rules, dir, payload, isFeatureOn, dst);
+      const result = applyRules([...profileRules, ...rules], dir, payload, isFeatureOn, dst);
       for (const id of result.matched) hits.set(id, (hits.get(id) || 0) + 1);
       return result;
     },

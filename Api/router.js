@@ -110,8 +110,14 @@ function createRouter(cfg, features, stats, connections, log, engine) {
       return send(res, 200, { mode: 'proxy', features: snapshot });
     }
     // ---- packet rules: match bytes on the relay and drop / replace / replay ----
-    if (method === 'GET' && route === '/api/v1/rules')
+    if (method === 'GET' && route === '/api/v1/profiles') {
+      if (!auth(req, res)) return;
+      return send(res, 200, { profiles: engine.profiles() });
+    }
+    if (method === 'GET' && route === '/api/v1/rules') {
+      if (!auth(req, res)) return;
       return send(res, 200, { rules: engine.list() });
+    }
     if (method === 'POST' && route === '/api/v1/rules') {
       if (!auth(req, res)) return;
       const data = await readJson(req);
@@ -141,8 +147,10 @@ function createRouter(cfg, features, stats, connections, log, engine) {
       return send(res, 200, { rules: engine.list() });
     }
     // ---- captured packet ring (original bytes before the rules) ----
-    if (method === 'GET' && route === '/api/v1/packets')
+    if (method === 'GET' && route === '/api/v1/packets') {
+      if (!auth(req, res)) return;
       return send(res, 200, { packets: engine.packets({ dir: query.get('dir') || undefined, limit: query.get('limit') || undefined }) });
+    }
     if (method === 'POST' && route === '/api/v1/packets/clear') {
       if (!auth(req, res)) return;
       engine.clearPackets();

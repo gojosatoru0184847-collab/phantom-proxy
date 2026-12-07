@@ -2,6 +2,7 @@
 const $ = id => document.getElementById(id);
 const featureState = {};
 let captures = [];
+const profileState = {};
 let stream;
 let retryTimer;
 let stopped = false;
@@ -46,7 +47,9 @@ function renderFeatures(features) {
     title.textContent = name.replaceAll('_', ' ');
     const subtitle = document.createElement('div');
     subtitle.className = 'feat-sub';
-    subtitle.textContent = (capture ? (capture.bytes / 1024).toFixed(1) + ' KiB · ' : '') + 'synthetic';
+    const own = profileState[name];
+    subtitle.textContent = (capture ? (capture.bytes / 1024).toFixed(1) + ' KiB · ' : '') +
+      (own ? own + ' rule proxy' : 'proxy khong ho tro');
     info.append(title, subtitle);
     const label = document.createElement('label');
     label.className = 'tog';
@@ -292,9 +295,12 @@ window.addEventListener('pageshow', event => { if (event.persisted) location.rel
 
 async function init() {
   try {
-    const [health, features, metadata] = await Promise.all([
-      api('health'), api('features'), api('captures'),
+    const [health, features, metadata, profiles] = await Promise.all([
+      api('health'), api('features'), api('captures'), api('profiles'),
     ]);
+    for (const rule of metadata.profiles || []) {
+      if (rule.feature) profileState[rule.feature] = (profileState[rule.feature] || 0) + 1;
+    }
     captures = metadata.captures;
     renderFeatures(features.features);
     log('API online · ' + health.runtime, 'ok');

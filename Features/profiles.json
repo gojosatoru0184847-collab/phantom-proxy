@@ -1,0 +1,5 @@
+{
+  "aimfreeze": [{ "dir": "s2c", "dst": ":10018", "action": "delay", "delay_ms": 400, "stop": true }],
+  "aimlag":    [{ "dir": "s2c", "dst": ":10018", "action": "delay", "delay_ms": 150, "stop": true }],
+  "fast_fire": [{ "dir": "c2s", "dst": ":10018", "action": "replay", "count": 2, "stop": true }]
+}
