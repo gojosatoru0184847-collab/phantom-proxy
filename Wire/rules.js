@@ -21,10 +21,11 @@ function cleanPattern(value) {
 function normalizeRule(raw, index) {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
   const match = cleanPattern(raw.match);
-  if (!match) return null;
+  const dst = typeof raw.dst === 'string' ? raw.dst.trim().slice(0, 60) : '';
+  if (!match && !dst) return null;
   const action = ACTIONS.includes(raw.action) ? raw.action : 'replace';
   const replace = cleanHex(raw.replace);
-  if ((action === 'replace' || action === 'replay') && (!replace || replace.length % 2 || replace.length !== match.length)) return null;
+  if ((action === 'replace' || action === 'replay') && (!match || !replace || replace.length % 2 || replace.length !== match.length)) return null;
   const count = Math.max(1, Math.min(5, Number(raw.count) || 1));
   return {
     id: Number.isInteger(raw.id) && raw.id > 0 ? raw.id : index + 1,
@@ -37,7 +38,7 @@ function normalizeRule(raw, index) {
     delayMs: action === 'delay' ? Math.max(1, Math.min(2000, Number(raw.delay_ms) || 100)) : 0,
     stop: raw.stop === true,
     feature: typeof raw.feature === 'string' && raw.feature ? raw.feature.slice(0, 40) : null,
-    dst: typeof raw.dst === 'string' ? raw.dst.trim().slice(0, 60) : '',
+    dst,
     enabled: raw.enabled !== false,
   };
 }
@@ -87,11 +88,15 @@ function applyRules(rules, dir, payload, isFeatureOn = () => true, dst = '') {
     const size = rule.match.length / 2;
     // collect positions on the buffer as it is now, then patch them all
     const positions = [];
-    let index = locate(current, rule.match, rule.offset);
-    while (index >= 0) {
-      positions.push(index);
-      if (rule.offset != null) break;
-      index = locate(current, rule.match, index + size);
+    if (!rule.match) {
+      positions.push(0); // dst-only rule: match every packet of that destination
+    } else {
+      let index = locate(current, rule.match, rule.offset);
+      while (index >= 0) {
+        positions.push(index);
+        if (rule.offset != null) break;
+        index = locate(current, rule.match, index + size);
+      }
     }
     if (!positions.length) continue;
     matched.push(rule.id);
@@ -101,10 +106,12 @@ function applyRules(rules, dir, payload, isFeatureOn = () => true, dst = '') {
       if (rule.stop) break;
       continue;
     }
-    const replacement = Buffer.from(rule.replace, 'hex');
-    const out = Buffer.from(current);
-    for (const pos of positions) replacement.copy(out, pos);
-    current = out;
+    if (rule.action === 'replace' || rule.action === 'replay') {
+      const replacement = Buffer.from(rule.replace, 'hex');
+      const out = Buffer.from(current);
+      for (const pos of positions) replacement.copy(out, pos);
+      current = out;
+    }
     if (rule.action === 'replay') {
       for (let n = 1; n < rule.count; n++) {
         extra.push(Buffer.from(current));
