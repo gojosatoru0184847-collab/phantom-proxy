@@ -1,0 +1,194 @@
+{
+  "openapi": "3.0.3",
+  "info": {
+    "title": "VOLT / Phantom API",
+    "version": "2.0.1",
+    "description": "HTTP control state dan relay UDP/TCP. Feature flags tidak mengubah paket game."
+  },
+  "paths": {
+    "/api/v1/health": {
+      "get": {
+        "summary": "health",
+        "responses": {
+          "200": {
+            "description": "Berjaya"
+          }
+        }
+      }
+    },
+    "/api/v1/session": {
+      "get": {
+        "summary": "session",
+        "responses": {
+          "200": {
+            "description": "Berjaya"
+          }
+        }
+      }
+    },
+    "/api/v1/features": {
+      "get": {
+        "summary": "features",
+        "responses": {
+          "200": {
+            "description": "Berjaya"
+          }
+        }
+      },
+      "post": {
+        "summary": "Tukar status",
+        "security": [
+          {
+            "ApiKey": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Berjaya"
+          },
+          "400": {
+            "description": "Input tidak sah"
+          },
+          "401": {
+            "description": "API key tidak sah"
+          },
+          "413": {
+            "description": "Body melebihi 8192 byte"
+          },
+          "415": {
+            "description": "Content-Type mesti application/json"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "feature",
+                  "enabled"
+                ],
+                "properties": {
+                  "feature": {
+                    "type": "string",
+                    "enum": [
+                      "moco",
+                      "shirou",
+                      "markers",
+                      "aimbot",
+                      "aimneck",
+                      "aimbody",
+                      "aimleg",
+                      "aimchest",
+                      "skinmod",
+                      "fast_fire",
+                      "speed",
+                      "aimlag",
+                      "aimfreeze"
+                    ]
+                  },
+                  "enabled": {
+                    "type": "boolean"
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "summary": "Reset status",
+        "security": [
+          {
+            "ApiKey": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Berjaya"
+          },
+          "400": {
+            "description": "Input tidak sah"
+          },
+          "401": {
+            "description": "API key tidak sah"
+          }
+        }
+      }
+    },
+    "/api/v1/captures": {
+      "get": {
+        "summary": "captures",
+        "responses": {
+          "200": {
+            "description": "Berjaya"
+          }
+        }
+      }
+    },
+    "/api/v1/stats": {
+      "get": {
+        "summary": "stats",
+        "responses": {
+          "200": {
+            "description": "Berjaya"
+          },
+          "401": {
+            "description": "API key tidak sah"
+          }
+        },
+        "security": [
+          {
+            "ApiKey": []
+          }
+        ]
+      }
+    },
+    "/api/v1/happ/config": {
+      "get": {
+        "summary": "happ/config",
+        "responses": {
+          "200": {
+            "description": "Berjaya"
+          },
+          "401": {
+            "description": "API key tidak sah"
+          }
+        },
+        "security": [
+          {
+            "ApiKey": []
+          }
+        ]
+      }
+    },
+    "/api/v1/events": {
+      "get": {
+        "summary": "events",
+        "responses": {
+          "200": {
+            "description": "Berjaya",
+            "content": {
+              "text/event-stream": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "ApiKey": {
+        "type": "apiKey",
+        "in": "header",
+        "name": "X-Api-Key",
+        "description": "Diperlukan hanya apabila API_SECRET dikonfigurasi."
+      }
+    }
+  }
+}

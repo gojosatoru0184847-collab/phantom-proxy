@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="ms">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>VOLT / Network Console</title>
+<link rel="stylesheet" href="/style.css">
+<main>
+  <div class="hdr">
+    <h1>VOLT / CONSOLE</h1>
+    <span class="badge" id="conn-badge">connecting…</span>
+  </div>
+
+  <div class="panel">
+    <div class="panel-title">API Access</div>
+    <form id="auth-form" class="auth-form">
+      <input id="api-key" type="password" autocomplete="off" placeholder="API key (jika dikonfigurasi)" aria-label="API key">
+      <button class="btn" type="submit">Sambung</button>
+    </form>
+    <p class="feat-sub" id="auth-status" role="status"></p>
+  </div>
+
+  <!-- stats -->
+  <div class="panel">
+    <div class="panel-title">Status &amp; Stats</div>
+    <div class="stats-grid" id="stats-grid">
+      <div class="stat"><div class="val" id="s-uptime">—</div><div class="lbl">uptime (s)</div></div>
+      <div class="stat"><div class="val" id="s-udp-rx">—</div><div class="lbl">UDP paket rx</div></div>
+      <div class="stat"><div class="val" id="s-udp-tx">—</div><div class="lbl">UDP paket tx</div></div>
+      <div class="stat"><div class="val" id="s-tcp-rx">—</div><div class="lbl">TCP bytes rx</div></div>
+      <div class="stat"><div class="val" id="s-tcp-tx">—</div><div class="lbl">TCP bytes tx</div></div>
+      <div class="stat"><div class="val" id="s-http">—</div><div class="lbl">HTTP req</div></div>
+    </div>
+  </div>
+
+  <!-- features -->
+  <div class="panel">
+    <div class="panel-title">Feature Toggle</div>
+    <div id="features-list"></div>
+    <div class="row-actions">
+      <button class="btn danger" id="btn-reset">Reset Semua</button>
+    </div>
+  </div>
+
+  <!-- happ config -->
+  <div class="panel">
+    <div class="panel-title">Happ / VPN Config</div>
+    <div class="cfg-box" id="cfg-box">memuat…</div>
+  </div>
+
+  <!-- log -->
+  <div class="panel">
+    <div class="panel-title">Event Log</div>
+    <div id="log-box"></div>
+  </div>
+</main>
+
+<script src="/login.js" defer></script>
+<script src="/app.js" defer></script>
+</html>

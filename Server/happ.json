@@ -1,0 +1,95 @@
+{
+  "_comment": "VOLT — Happ VPN config. Isi UUID dan domain sebelum deploy.",
+  "inbounds": [
+    {
+      "tag":      "udp-in",
+      "protocol": "dokodemo-door",
+      "port":     10001,
+      "listen":   "127.0.0.1",
+      "settings": {
+        "network":    "udp",
+        "followRedirect": false
+      }
+    },
+    {
+      "tag":      "tcp-in",
+      "protocol": "dokodemo-door",
+      "port":     10002,
+      "listen":   "127.0.0.1",
+      "settings": {
+        "network":    "tcp",
+        "followRedirect": false
+      }
+    }
+  ],
+  "outbounds": [
+    {
+      "tag":      "vless-out",
+      "protocol": "vless",
+      "settings": {
+        "vnext": [
+          {
+            "address": "YOUR_DOMAIN_OR_IP",
+            "port":    443,
+            "users": [
+              {
+                "id":         "REPLACE_WITH_UUID",
+                "encryption": "none",
+                "flow":       "xtls-rprx-vision"
+              }
+            ]
+          }
+        ]
+      },
+      "streamSettings": {
+        "network":    "tcp",
+        "security":   "reality",
+        "realitySettings": {
+          "serverName": "www.microsoft.com",
+          "fingerprint": "chrome",
+          "shortId":    "REPLACE_SHORT_ID",
+          "publicKey":  "REPLACE_PUBLIC_KEY"
+        }
+      }
+    },
+    {
+      "tag":      "hysteria2-out",
+      "protocol": "hysteria2",
+      "settings": {
+        "servers": [
+          {
+            "address":  "YOUR_DOMAIN_OR_IP",
+            "port":     8443,
+            "password": "REPLACE_HY2_PASSWORD"
+          }
+        ]
+      },
+      "streamSettings": {
+        "network":  "udp",
+        "security": "tls",
+        "tlsSettings": {
+          "serverName": "YOUR_DOMAIN_OR_IP",
+          "allowInsecure": false
+        }
+      }
+    },
+    {
+      "tag":      "direct",
+      "protocol": "freedom"
+    }
+  ],
+  "routing": {
+    "rules": [
+      {
+        "type":        "field",
+        "inboundTag":  ["udp-in"],
+        "outboundTag": "hysteria2-out"
+      },
+      {
+        "type":        "field",
+        "inboundTag":  ["tcp-in"],
+        "outboundTag": "vless-out"
+      }
+    ]
+  }
+}
