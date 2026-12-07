@@ -160,6 +160,8 @@ API: `GET /api/v1/rules` · `POST /api/v1/rules` · `DELETE /api/v1/rules {"id":
 `POST /api/v1/rules/reset` · `GET /api/v1/packets` (200 gói gần nhất, hex gốc
 trước khi sửa) · `POST /api/v1/packets/clear`.
 
+Dashboard có mục **Packet Rules**: thêm / bật-tắt / xoá rule và xem packet capture trực tiếp.
+
 Đây không phải cheat tự động: rule phải được xây từ traffic thật mà m
 capture được. Toolchain cho việc đó nằm ở `tests/rules_test.js` và
 `tests/rules_e2e.py`.

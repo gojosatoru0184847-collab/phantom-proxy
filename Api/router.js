@@ -131,6 +131,13 @@ function createRouter(cfg, features, stats, connections, log, engine) {
       broadcast('rules', { rules: [] });
       return send(res, 200, { rules: [] });
     }
+    if (method === 'POST' && route === '/api/v1/rules/toggle') {
+      if (!auth(req, res)) return;
+      const data = await readJson(req);
+      if (!engine.setEnabled(data.id, data.enabled)) return send(res, 404, { error: 'rule_not_found' });
+      broadcast('rules', { rules: engine.list() });
+      return send(res, 200, { rules: engine.list() });
+    }
     // ---- captured packet ring (original bytes before the rules) ----
     if (method === 'GET' && route === '/api/v1/packets')
       return send(res, 200, { packets: engine.packets() });

@@ -73,3 +73,11 @@ main { max-width: 820px; margin: 0 auto; padding: 28px 18px 48px; }
 #auth-status { margin-top: 10px; }
 .tog:has(input:focus-visible) { outline: 2px solid var(--accent); outline-offset: 3px; }
 .tog input:disabled ~ .tog-track { opacity: .5; }
+
+/* packet rules */
+.rule-form { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 10px; }
+.rule-form input, .rule-form select {
+  background: var(--bg); border: 1px solid var(--border); color: var(--text);
+  border-radius: 8px; padding: 8px 10px; font: inherit; font-size: 0.85rem;
+}
+.rule-form input:focus, .rule-form select:focus { outline: none; border-color: var(--accent); }

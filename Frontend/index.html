@@ -28,6 +28,8 @@
       <div class="stat"><div class="val" id="s-udp-tx">—</div><div class="lbl">UDP paket tx</div></div>
       <div class="stat"><div class="val" id="s-tcp-rx">—</div><div class="lbl">TCP bytes rx</div></div>
       <div class="stat"><div class="val" id="s-tcp-tx">—</div><div class="lbl">TCP bytes tx</div></div>
+      <div class="stat"><div class="val" id="s-udp-mut">—</div><div class="lbl">UDP da sua</div></div>
+      <div class="stat"><div class="val" id="s-udp-drop">—</div><div class="lbl">UDP da bo</div></div>
       <div class="stat"><div class="val" id="s-http">—</div><div class="lbl">HTTP req</div></div>
     </div>
   </div>
@@ -39,6 +41,31 @@
     <div class="row-actions">
       <button class="btn danger" id="btn-reset">Reset Semua</button>
     </div>
+  </div>
+
+  <!-- packet rules -->
+  <div class="panel">
+    <div class="panel-title">Packet Rules</div>
+    <div class="rule-form">
+      <select id="rule-dir" aria-label="direction">
+        <option value="c2s">c2s</option><option value="s2c">s2c</option><option value="both">both</option>
+      </select>
+      <input id="rule-match" placeholder="match hex (vd aabbcc)" aria-label="match hex">
+      <input id="rule-replace" placeholder="replace hex (cung do dai)" aria-label="replace hex">
+      <select id="rule-action" aria-label="action">
+        <option value="replace">replace</option><option value="drop">drop</option><option value="replay">replay</option>
+      </select>
+      <input id="rule-count" type="number" min="1" max="5" value="1" style="width:64px" aria-label="replay count">
+      <input id="rule-offset" type="number" min="0" placeholder="offset" style="width:84px" aria-label="offset">
+      <button class="btn" id="btn-rule-add" type="button">Them Rule</button>
+    </div>
+    <p class="feat-sub" id="rule-status" role="status"></p>
+    <div id="rules-list"></div>
+    <div class="row-actions">
+      <button class="btn" id="btn-packets-refresh" type="button">Tai Packets</button>
+      <button class="btn danger" id="btn-packets-clear" type="button">Xoa Packets</button>
+    </div>
+    <div class="cfg-box" id="packets-box">chua co packet</div>
   </div>
 
   <!-- happ config -->

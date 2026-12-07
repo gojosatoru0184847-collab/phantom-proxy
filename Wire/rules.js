@@ -81,6 +81,7 @@ function createEngine({ limit = 200, rulesFile = null, log = () => {} } = {}) {
   let rules = rulesFile ? loadRules(rulesFile) : [];
   let nextId = rules.reduce((max, rule) => Math.max(max, rule.id), 0) + 1;
   const packets = [];
+  const hits = new Map();
 
   function persist() {
     if (!rulesFile) return;
@@ -98,19 +99,20 @@ function createEngine({ limit = 200, rulesFile = null, log = () => {} } = {}) {
   }
 
   return {
-    list: () => rules.map(rule => ({ ...rule })),
+    list: () => rules.map(rule => ({ ...rule, hits: hits.get(rule.id) || 0 })),
     add(raw) {
       const rule = normalizeRule({ ...raw, id: nextId }, rules.length);
       if (!rule) return null;
       nextId += 1;
       rules.push(rule);
       persist();
-      return { ...rule };
+      return { ...rule, hits: 0 };
     },
     remove(id) {
       const index = rules.findIndex(rule => rule.id === Number(id));
       if (index < 0) return false;
       rules.splice(index, 1);
+      hits.delete(Number(id));
       persist();
       return true;
     },
@@ -123,10 +125,15 @@ function createEngine({ limit = 200, rulesFile = null, log = () => {} } = {}) {
     },
     reset() {
       rules = [];
+      hits.clear();
       persist();
       return [];
     },
-    apply: (dir, payload) => applyRules(rules, dir, payload),
+    apply(dir, payload) {
+      const result = applyRules(rules, dir, payload);
+      for (const id of result.matched) hits.set(id, (hits.get(id) || 0) + 1);
+      return result;
+    },
     capture,
     packets: () => packets.map(packet => ({ ...packet })),
     clearPackets() {
