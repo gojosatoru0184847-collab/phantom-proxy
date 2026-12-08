@@ -33,6 +33,7 @@ async function testApiAuth() {
   const cfg = {
     root: path.resolve(__dirname, '..'),
     secret: 'test-secret-xyz',
+    shareToken: 'share-test-123',
     relayHost: '127.0.0.1',
     relayUdp: 10001,
     relayTcp: 10002,
@@ -76,7 +77,21 @@ async function testApiAuth() {
 
     const exp = await httpReq(port, '/api/v1/rules/export', { headers: { 'X-Api-Key': 'test-secret-xyz' } });
     assert.equal(exp.status, 200);
-    console.log('PASS api: auth on rules/export + rudp/key + rudp/status');
+
+    // read-only share links: ?share=<SHARE_TOKEN> on GET endpoints only
+    const sharePkt = await httpReq(port, '/api/v1/packets?share=share-test-123');
+    assert.equal(sharePkt.status, 200, 'share token must open packets');
+    const shareMsg = await httpReq(port, '/api/v1/rudp/messages?share=share-test-123');
+    assert.equal(shareMsg.status, 200, 'share token must open rudp messages');
+    const badShare = await httpReq(port, '/api/v1/packets?share=wrong-token');
+    assert.equal(badShare.status, 401);
+    const sharePost = await httpReq(port, '/api/v1/rules?share=share-test-123', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ dir: 's2c', action: 'drop' }),
+    });
+    assert.equal(sharePost.status, 401, 'share token must stay read-only');
+    console.log('PASS api: auth on rules/export + rudp/key + rudp/status + read-only share');
   } finally {
     router.close();
     await new Promise(r => srv.close(r));

@@ -46,6 +46,7 @@ function config() {
     socksHost: process.env.SOCKS_BIND || '127.0.0.1',
     captureLimit: integer('CAPTURE_LIMIT', 200, 20000),
     teaKey: (process.env.TEA_KEY || '').trim(),
+    shareToken: (process.env.SHARE_TOKEN || '').trim(),
   };
   if (result.httpPort === result.tcpPort)
     throw new Error('HTTP_PORT dan TCP_PORT mesti berbeza');

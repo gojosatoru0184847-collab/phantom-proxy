@@ -1,4 +1,5 @@
 'use strict';
+const crypto = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
 const { authorized } = require('../Login/auth');
@@ -12,6 +13,8 @@ const assets = {
   '/app.js': ['Dashboard/app.js', 'text/javascript; charset=utf-8'],
   '/login.js': ['Login/browser.js', 'text/javascript; charset=utf-8'],
   '/api/openapi.json': ['Api/openapi.json', 'application/json; charset=utf-8'],
+  '/share': ['Frontend/share.html', 'text/html; charset=utf-8'],
+  '/share.js': ['Dashboard/share.js', 'text/javascript; charset=utf-8'],
 };
 
 function send(res, status, body, type = 'application/json; charset=utf-8') {
@@ -52,6 +55,16 @@ function createRouter(cfg, features, stats, connections, log, engine) {
     if (authorized(req, cfg.secret)) return true;
     send(res, 401, { error: 'unauthorized' });
     return false;
+  }
+  // Read-only access for shared links: ?share=<SHARE_TOKEN> on GET endpoints only.
+  function shareAuth(req, res, parsed) {
+    const share = parsed.searchParams.get('share') || '';
+    if (share && cfg.shareToken) {
+      const supplied = Buffer.from(share, 'utf8');
+      const expected = Buffer.from(cfg.shareToken, 'utf8');
+      if (supplied.length === expected.length && crypto.timingSafeEqual(supplied, expected)) return true;
+    }
+    return auth(req, res);
   }
 
   async function handle(req, res) {
@@ -148,7 +161,7 @@ function createRouter(cfg, features, stats, connections, log, engine) {
     }
     // ---- captured packet ring (original bytes before the rules) ----
     if (method === 'GET' && route === '/api/v1/packets') {
-      if (!auth(req, res)) return;
+      if (!shareAuth(req, res, parsed)) return;
       return send(res, 200, {
         packets: engine.packets({
           dir: query.get('dir') || undefined,
@@ -179,7 +192,7 @@ function createRouter(cfg, features, stats, connections, log, engine) {
       return send(res, 200, info);
     }
     if (method === 'GET' && route === '/api/v1/rudp/messages') {
-      if (!auth(req, res)) return;
+      if (!shareAuth(req, res, parsed)) return;
       return send(res, 200, engine.rudpMessages());
     }
     if (method === 'POST' && route === '/api/v1/rudp/labels') {

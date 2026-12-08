@@ -20,6 +20,7 @@ function main() {
       process.stderr.write('[' + new Date().toISOString() + '] [' + level + '] ' + message + '\n');
   };
   for (const file of ['Frontend/index.html', 'Frontend/style.css', 'Dashboard/app.js',
+    'Frontend/share.html', 'Dashboard/share.js',
     'Login/browser.js', 'Api/openapi.json', ...features.names.map(name => 'Udp/udp_' + name + '.txt')]) {
     if (!fs.existsSync(path.join(cfg.root, file))) throw new Error('Fail diperlukan: ' + file);
   }
