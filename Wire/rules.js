@@ -240,6 +240,22 @@ function createEngine({ limit = 200, rulesFile = null, teaKey = null, log = () =
   const packets = [];
   const hits = new Map();
   const rudpEndpoints = new Map();
+  const rudpCmds = new Map();
+  const labelsFile = rulesFile ? rulesFile + '.labels.json' : null;
+  const rudpLabels = {};
+  if (labelsFile) {
+    try {
+      const saved = JSON.parse(fs.readFileSync(labelsFile, 'utf8'));
+      if (saved && typeof saved === 'object' && !Array.isArray(saved)) {
+        for (const [k, v] of Object.entries(saved)) {
+          const cmd = Number(k);
+          if (Number.isInteger(cmd) && cmd >= 0 && cmd <= 65535 && typeof v === 'string' && v.trim()) {
+            rudpLabels[cmd] = v.trim().slice(0, 40);
+          }
+        }
+      }
+    } catch {}
+  }
 
   function persist() {
     if (!rulesFile) return;
@@ -290,6 +306,21 @@ function createEngine({ limit = 200, rulesFile = null, teaKey = null, log = () =
     const cmdKey = '0x' + header.cmd.toString(16).padStart(4, '0');
     entry.cmds[cmdKey] = (entry.cmds[cmdKey] || 0) + 1;
     if (plain) entry.decrypted += 1;
+    if (header.isRudp) {
+      let agg = rudpCmds.get(header.cmd);
+      if (!agg) {
+        agg = { cmd: header.cmd, count: 0, c2s: 0, s2c: 0, minLen: Infinity, maxLen: 0, sumLen: 0, decrypted: 0, endpoints: {}, lastAt: 0 };
+        rudpCmds.set(header.cmd, agg);
+      }
+      agg.count += 1;
+      if (dir === 'c2s') agg.c2s += 1; else agg.s2c += 1;
+      agg.minLen = Math.min(agg.minLen, header.payloadLen);
+      agg.maxLen = Math.max(agg.maxLen, header.payloadLen);
+      agg.sumLen += header.payloadLen;
+      agg.endpoints[dst] = (agg.endpoints[dst] || 0) + 1;
+      agg.lastAt = Date.now();
+      if (plain) agg.decrypted += 1;
+    }
   }
 
   function capture(dir, data, meta = {}) {
@@ -390,6 +421,36 @@ function createEngine({ limit = 200, rulesFile = null, teaKey = null, log = () =
         endpoints: Array.from(rudpEndpoints.values()).sort((a, b) => b.lastAt - a.lastAt),
       };
     },
+    // Observed RUDP opcodes with editable labels, so rules can target a message type by name.
+    rudpMessages() {
+      const messages = Array.from(rudpCmds.values()).map(m => ({
+        cmd: m.cmd,
+        hex: '0x' + m.cmd.toString(16).padStart(4, '0'),
+        label: rudpLabels[m.cmd] || '',
+        count: m.count,
+        c2s: m.c2s,
+        s2c: m.s2c,
+        minLen: m.minLen === Infinity ? 0 : m.minLen,
+        maxLen: m.maxLen,
+        avgLen: m.count ? Math.round(m.sumLen / m.count) : 0,
+        decrypted: m.decrypted,
+        endpoints: Object.entries(m.endpoints).sort((a, b) => b[1] - a[1]).slice(0, 5).map(([dst, n]) => ({ dst, n })),
+        lastAt: m.lastAt,
+      }));
+      messages.sort((a, b) => b.count - a.count);
+      return { labels: { ...rudpLabels }, messages };
+    },
+    setRudpLabel(cmd, label) {
+      const num = Number(cmd);
+      if (!Number.isInteger(num) || num < 0 || num > 65535) return null;
+      const text = String(label == null ? '' : label).trim().slice(0, 40);
+      if (text) rudpLabels[num] = text; else delete rudpLabels[num];
+      if (labelsFile) {
+        try { fs.writeFileSync(labelsFile, JSON.stringify(rudpLabels, null, 2)); }
+        catch (error) { log('warn', 'labels save: ' + error.message); }
+      }
+      return { cmd: num, label: rudpLabels[num] || '', labels: { ...rudpLabels } };
+    },
     capture,
     packets(filter = {}) {
       let list = packets.map(packet => ({ ...packet }));
@@ -401,6 +462,11 @@ function createEngine({ limit = 200, rulesFile = null, teaKey = null, log = () =
       if (filter.rudp === true || filter.rudp === '1' || filter.rudp === 'true') {
         list = list.filter(packet => packet.rudp && packet.rudp.isRudp);
       }
+      if (filter.cmd !== undefined && filter.cmd !== null && String(filter.cmd) !== '') {
+        const raw = String(filter.cmd).trim();
+        const cmd = /^0x[0-9a-f]+$/i.test(raw) ? parseInt(raw.slice(2), 16) : Number(raw);
+        if (Number.isInteger(cmd)) list = list.filter(packet => packet.rudp && packet.rudp.cmd === cmd);
+      }
       const max = Number(filter.limit);
       if (Number.isSafeInteger(max) && max > 0) list = list.slice(-max);
       return list;
@@ -408,6 +474,7 @@ function createEngine({ limit = 200, rulesFile = null, teaKey = null, log = () =
     clearPackets() {
       packets.length = 0;
       rudpEndpoints.clear();
+      rudpCmds.clear();
     },
   };
 }

@@ -139,9 +139,22 @@ async function loadRudpStatus() {
         (cmds ? ' [' + cmds + ']' : '');
     });
     $('rudp-endpoints-box').textContent = lines.join('\n') || 'chua co RUDP session';
+    await loadRudpMessages();
   } catch (error) {
     $('rudp-endpoints-box').textContent = error.message;
   }
+}
+
+async function loadRudpMessages() {
+  try {
+    const data = await api('rudp/messages');
+    const lines = (data.messages || []).map(m =>
+      m.hex + (m.label ? ' ' + m.label : '') + ' x' + m.count +
+      ' s2c=' + m.s2c + ' c2s=' + m.c2s + ' len ' + m.minLen + '-' + m.maxLen +
+      (m.decrypted ? ' dec=' + m.decrypted : '') +
+      (m.endpoints[0] ? ' @' + m.endpoints[0].dst : ''));
+    $('rudp-messages-box').textContent = lines.join('\n') || 'chua co goi RUDP';
+  } catch (error) { $('rudp-messages-box').textContent = error.message; }
 }
 
 // ---- packet rules ----
@@ -246,9 +259,11 @@ async function loadPackets() {
   const dir = $('pkt-filter-dir') ? $('pkt-filter-dir').value : '';
   const dst = $('pkt-filter-dst') ? $('pkt-filter-dst').value.trim() : '';
   const rudp = $('pkt-filter-rudp') ? $('pkt-filter-rudp').checked : false;
+  const cmd = $('pkt-filter-cmd') ? $('pkt-filter-cmd').value.trim() : '';
   if (dir) params.set('dir', dir);
   if (dst) params.set('dst', dst);
   if (rudp) params.set('rudp', '1');
+  if (cmd) params.set('cmd', cmd);
   const qs = params.toString();
   try { renderPackets((await api('packets' + (qs ? '?' + qs : ''))).packets); }
   catch (error) { $('packets-box').textContent = error.message; }
@@ -281,6 +296,21 @@ $('btn-tea-clear').addEventListener('click', async () => {
 });
 
 $('btn-rudp-refresh').addEventListener('click', loadRudpStatus);
+
+$('btn-rudp-label').addEventListener('click', async () => {
+  const raw = $('rudp-label-cmd').value.trim();
+  const cmd = parseInt(raw, raw.toLowerCase().startsWith('0x') ? 16 : 10);
+  const label = $('rudp-label-name').value.trim();
+  try {
+    await api('rudp/labels', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ cmd, label }),
+    });
+    $('rudp-label-cmd').value = '';
+    $('rudp-label-name').value = '';
+    await loadRudpMessages();
+  } catch (error) { $('rudp-messages-box').textContent = error.message; }
+});
 
 $('btn-rule-add').addEventListener('click', async () => {
   const rule = {
@@ -321,6 +351,7 @@ $('btn-rule-add').addEventListener('click', async () => {
 $('btn-packets-refresh').addEventListener('click', loadPackets);
 $('pkt-filter-dir').addEventListener('change', loadPackets);
 $('pkt-filter-rudp').addEventListener('change', loadPackets);
+$('pkt-filter-cmd').addEventListener('change', loadPackets);
 $('pkt-auto').addEventListener('change', () => {
   clearInterval(pktTimer);
   pktTimer = null;

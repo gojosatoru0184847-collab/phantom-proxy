@@ -154,6 +154,7 @@ function createRouter(cfg, features, stats, connections, log, engine) {
           dir: query.get('dir') || undefined,
           dst: query.get('dst') || undefined,
           rudp: query.get('rudp') || undefined,
+          cmd: query.get('cmd') || undefined,
           limit: query.get('limit') || undefined,
         }),
       });
@@ -176,6 +177,18 @@ function createRouter(cfg, features, stats, connections, log, engine) {
       if (!info) return send(res, 400, { error: 'invalid_tea_key' });
       broadcast('rudp_key', info);
       return send(res, 200, info);
+    }
+    if (method === 'GET' && route === '/api/v1/rudp/messages') {
+      if (!auth(req, res)) return;
+      return send(res, 200, engine.rudpMessages());
+    }
+    if (method === 'POST' && route === '/api/v1/rudp/labels') {
+      if (!auth(req, res)) return;
+      const data = await readJson(req);
+      const out = engine.setRudpLabel(data && data.cmd, data && data.label);
+      if (!out) return send(res, 400, { error: 'invalid_cmd' });
+      broadcast('rudp_labels', out);
+      return send(res, 200, out);
     }
     // ---- export / import the whole rule set as JSON ----
     if (method === 'GET' && route === '/api/v1/rules/export') {

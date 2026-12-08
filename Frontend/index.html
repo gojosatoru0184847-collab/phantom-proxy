@@ -54,6 +54,12 @@
     </div>
     <p class="feat-sub" id="tea-status" role="status">TeaKey: chua cau hinh (header van auto-decode 1-byte XOR)</p>
     <div class="cfg-box" id="rudp-endpoints-box">chua co RUDP session</div>
+    <div class="rule-form" style="margin-top:8px">
+      <input id="rudp-label-cmd" placeholder="cmd (vd 0x0315)" aria-label="cmd" style="width:110px">
+      <input id="rudp-label-name" placeholder="ten (vd: BAN)" aria-label="ten cmd" style="flex:1;min-width:140px">
+      <button class="btn" id="btn-rudp-label" type="button">Dat Ten</button>
+    </div>
+    <div class="cfg-box" id="rudp-messages-box">chua co goi RUDP</div>
   </div>
 
   <!-- packet rules -->
@@ -94,6 +100,7 @@
       </select>
       <input id="pkt-filter-dst" placeholder="loc dst (vd 10018)" aria-label="packet dst filter">
       <label class="feat-sub chk"><input id="pkt-filter-rudp" type="checkbox"> chi RUDP</label>
+      <input id="pkt-filter-cmd" placeholder="loc cmd (vd 0x0315)" aria-label="packet cmd filter">
       <label class="feat-sub chk"><input id="pkt-auto" type="checkbox"> auto 2s</label>
       <button class="btn" id="btn-packets-refresh" type="button">Tai Packets</button>
       <button class="btn danger" id="btn-packets-clear" type="button">Xoa Packets</button>
