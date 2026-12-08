@@ -129,7 +129,7 @@ function createRouter(cfg, features, stats, connections, log, engine) {
     if (method === 'DELETE' && route === '/api/v1/rules') {
       if (!auth(req, res)) return;
       const data = await readJson(req);
-      if (!engine.remove(data.id)) return send(res, 404, { error: 'rule_not_found' });
+      if (!data || !engine.remove(data.id)) return send(res, 404, { error: 'rule_not_found' });
       broadcast('rules', { rules: engine.list() });
       return send(res, 200, { ok: true });
     }
@@ -142,22 +142,44 @@ function createRouter(cfg, features, stats, connections, log, engine) {
     if (method === 'POST' && route === '/api/v1/rules/toggle') {
       if (!auth(req, res)) return;
       const data = await readJson(req);
-      if (!engine.setEnabled(data.id, data.enabled)) return send(res, 404, { error: 'rule_not_found' });
+      if (!data || !engine.setEnabled(data.id, data.enabled)) return send(res, 404, { error: 'rule_not_found' });
       broadcast('rules', { rules: engine.list() });
       return send(res, 200, { rules: engine.list() });
     }
     // ---- captured packet ring (original bytes before the rules) ----
     if (method === 'GET' && route === '/api/v1/packets') {
       if (!auth(req, res)) return;
-      return send(res, 200, { packets: engine.packets({ dir: query.get('dir') || undefined, limit: query.get('limit') || undefined }) });
+      return send(res, 200, {
+        packets: engine.packets({
+          dir: query.get('dir') || undefined,
+          dst: query.get('dst') || undefined,
+          rudp: query.get('rudp') || undefined,
+          limit: query.get('limit') || undefined,
+        }),
+      });
     }
     if (method === 'POST' && route === '/api/v1/packets/clear') {
       if (!auth(req, res)) return;
       engine.clearPackets();
       return send(res, 200, { ok: true });
     }
+    // ---- RUDP session stats and runtime QQ-TEA key ----
+    if (method === 'GET' && route === '/api/v1/rudp/status') {
+      if (!auth(req, res)) return;
+      return send(res, 200, engine.rudpStats());
+    }
+    if (method === 'POST' && route === '/api/v1/rudp/key') {
+      if (!auth(req, res)) return;
+      const data = await readJson(req);
+      if (!data || Array.isArray(data) || typeof data !== 'object') return send(res, 400, { error: 'invalid_tea_key' });
+      const info = engine.setTeaKey(data.key !== undefined ? data.key : '');
+      if (!info) return send(res, 400, { error: 'invalid_tea_key' });
+      broadcast('rudp_key', info);
+      return send(res, 200, info);
+    }
     // ---- export / import the whole rule set as JSON ----
     if (method === 'GET' && route === '/api/v1/rules/export') {
+      if (!auth(req, res)) return;
       const body = Buffer.from(engine.exportRules());
       res.writeHead(200, {
         'Content-Type': 'application/json; charset=utf-8',

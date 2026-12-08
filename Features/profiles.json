@@ -1,5 +1,6 @@
 {
-  "aimfreeze": [{ "dir": "s2c", "dst": ":10018", "action": "delay", "delay_ms": 400, "stop": true }],
-  "aimlag":    [{ "dir": "s2c", "dst": ":10018", "action": "delay", "delay_ms": 150, "stop": true }],
-  "fast_fire": [{ "dir": "c2s", "dst": ":10018", "action": "replay", "count": 2, "stop": true }]
+  "aimfreeze": [{ "dir": "s2c", "rudp_only": true, "min_len": 26, "action": "delay", "delay_ms": 400, "stop": true }],
+  "aimlag":    [{ "dir": "s2c", "rudp_only": true, "min_len": 26, "action": "delay", "delay_ms": 150, "stop": true }],
+  "fast_fire": [{ "dir": "c2s", "rudp_only": true, "min_len": 26, "action": "replay", "count": 2, "stop": true }],
+  "speed":     [{ "dir": "c2s", "rudp_only": true, "min_len": 30, "max_len": 160, "action": "replay", "count": 2, "stop": true }]
 }

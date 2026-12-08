@@ -1,7 +1,8 @@
 'use strict';
-// Packet rule engine: match bytes in relayed traffic and drop / replace / replay.
-// Rules never change payload length for replace/replay, so game framing survives.
+// Packet rule engine: match bytes in relayed traffic and drop / replace / replay / delay,
+// plus optional Free Fire RUDP header filtering and QQ-TEA payload decrypt/rewrite.
 const fs = require('node:fs');
+const { cleanTeaKey, parseHeader, decryptPacket, reencryptPacket } = require('./rudp');
 
 const ACTIONS = ['drop', 'replace', 'replay', 'delay'];
 const DIRECTIONS = ['c2s', 's2c', 'both'];
@@ -10,24 +11,43 @@ function cleanHex(value) {
   return typeof value === 'string' ? value.replace(/[^0-9a-f]/gi, '').toLowerCase() : '';
 }
 
-// Match pattern: hex bytes, '??' = byte bat ky (wildcard).
+// Match pattern: hex bytes and '?' nibble wildcards ('??' = any byte, '?e' = low nibble 0xe).
 function cleanPattern(value) {
   if (typeof value !== 'string') return '';
   const pattern = value.replace(/[^0-9a-f?]/gi, '').toLowerCase();
   if (!pattern || pattern.length % 2 || /^\?+$/.test(pattern)) return '';
-  return pattern.replace(/\?/g, '?');
+  return pattern;
+}
+
+function parseOptionalInt(value, min, max) {
+  if (value === null || value === undefined || value === '') return null;
+  let num;
+  if (typeof value === 'string' && /^0x[0-9a-f]+$/i.test(value.trim())) {
+    num = parseInt(value.trim(), 16);
+  } else {
+    num = Number(value);
+  }
+  if (!Number.isInteger(num) || num < min || num > max) return null;
+  return num;
 }
 
 function normalizeRule(raw, index) {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
   const match = cleanPattern(raw.match);
   const dst = typeof raw.dst === 'string' ? raw.dst.trim().slice(0, 60) : '';
-  if (!match && !dst) return null;
+  const minLen = parseOptionalInt(raw.min_len ?? raw.minLen, 1, 65535);
+  const maxLen = parseOptionalInt(raw.max_len ?? raw.maxLen, 1, 65535);
+  const rudpOnly = Boolean(raw.rudp_only ?? raw.rudpOnly);
+  const rudpCmd = parseOptionalInt(raw.rudp_cmd ?? raw.rudpCmd, 0, 65535);
+  const decrypted = Boolean(raw.decrypted);
+  const hasFilter = Boolean(match || dst || minLen != null || maxLen != null || rudpOnly || rudpCmd != null);
+  if (!hasFilter) return null;
   const action = ACTIONS.includes(raw.action) ? raw.action : 'replace';
   const replace = cleanHex(raw.replace);
   if (action === 'replace' && (!match || !replace || replace.length % 2 || replace.length !== match.length)) return null;
   if (action === 'replay' && match && (!replace || replace.length % 2 || replace.length !== match.length)) return null;
   const count = Math.max(1, Math.min(5, Number(raw.count) || 1));
+  const rawDelay = raw.delay_ms ?? raw.delayMs;
   return {
     id: Number.isInteger(raw.id) && raw.id > 0 ? raw.id : index + 1,
     dir: DIRECTIONS.includes(raw.dir) ? raw.dir : 'c2s',
@@ -36,10 +56,15 @@ function normalizeRule(raw, index) {
     action,
     replace: action === 'drop' || action === 'delay' ? '' : replace,
     count: action === 'replay' ? count : 1,
-    delayMs: action === 'delay' ? Math.max(1, Math.min(2000, Number(raw.delay_ms) || 100)) : 0,
+    delayMs: action === 'delay' ? Math.max(1, Math.min(2000, Number(rawDelay) || 100)) : 0,
     stop: raw.stop === true,
     feature: typeof raw.feature === 'string' && raw.feature ? raw.feature.slice(0, 40) : null,
     dst,
+    minLen,
+    maxLen: maxLen != null && minLen != null && maxLen < minLen ? minLen : maxLen,
+    rudpOnly,
+    rudpCmd,
+    decrypted,
     enabled: raw.enabled !== false,
   };
 }
@@ -59,61 +84,115 @@ function saveRules(file, rules) {
 }
 
 function matchAt(buf, pattern, index) {
-  if (index + pattern.length / 2 > buf.length) return false;
+  if (index < 0 || index + pattern.length / 2 > buf.length) return false;
   for (let i = 0; i < pattern.length; i += 2) {
-    const pair = pattern.slice(i, i + 2);
-    if (pair === '??') continue;
-    if (buf[index + i / 2] !== parseInt(pair, 16)) return false;
+    const byte = buf[index + i / 2];
+    const hi = pattern[i];
+    const lo = pattern[i + 1];
+    if (hi !== '?' && ((byte >> 4) & 0xf) !== parseInt(hi, 16)) return false;
+    if (lo !== '?' && (byte & 0xf) !== parseInt(lo, 16)) return false;
   }
   return true;
 }
 
-function locate(buf, pattern, offset) {
+function locate(buf, pattern, offset, startFrom = 0) {
   const size = pattern.length / 2;
-  if (offset != null) return matchAt(buf, pattern, offset) ? offset : -1;
-  for (let i = 0; i + size <= buf.length; i++) {
+  if (offset != null) {
+    if (startFrom > offset) return -1;
+    return matchAt(buf, pattern, offset) ? offset : -1;
+  }
+  for (let i = Math.max(0, startFrom); i + size <= buf.length; i++) {
     if (matchAt(buf, pattern, i)) return i;
   }
   return -1;
 }
 
-function applyRules(rules, dir, payload, isFeatureOn = () => true, dst = '') {
+function collectPositions(target, rule) {
+  if (!rule.match) return [0];
+  const size = rule.match.length / 2;
+  const positions = [];
+  let index = locate(target, rule.match, rule.offset, 0);
+  while (index >= 0) {
+    positions.push(index);
+    if (rule.offset != null) break;
+    index = locate(target, rule.match, null, index + size);
+  }
+  return positions;
+}
+
+function matchesMetadata(rule, dir, payload, isFeatureOn, dst, rudp) {
+  if (!rule.enabled || (rule.dir !== 'both' && rule.dir !== dir)) return false;
+  if (rule.feature && !isFeatureOn(rule.feature)) return false;
+  if (rule.dst && !dst.includes(rule.dst)) return false;
+  if (rule.minLen != null && payload.length < rule.minLen) return false;
+  if (rule.maxLen != null && payload.length > rule.maxLen) return false;
+  if ((rule.rudpOnly || rule.rudpCmd != null) && (!rudp || !rudp.isRudp)) return false;
+  if (rule.rudpCmd != null && rudp.cmd !== rule.rudpCmd) return false;
+  return true;
+}
+
+function applyRules(rules, dir, payload, isFeatureOn = () => true, dst = '', opts = {}) {
+  const rudp = opts.parsedHeader !== undefined ? opts.parsedHeader : parseHeader(payload);
+  const teaKey = opts.teaKey || null;
+  let decAttempted = false;
+  let decInfo = null;
+  let plainBuf = null;
+  let plainDirty = false;
   let current = payload;
   const extra = [];
   const delays = [0];
   const matched = [];
-  for (const rule of rules) {
-    if (!rule.enabled || (rule.dir !== 'both' && rule.dir !== dir)) continue;
-    if (rule.feature && !isFeatureOn(rule.feature)) continue;
-    if (rule.dst && !dst.includes(rule.dst)) continue;
-    const size = rule.match.length / 2;
-    // collect positions on the buffer as it is now, then patch them all
-    const positions = [];
-    if (!rule.match) {
-      positions.push(0); // dst-only rule: match every packet of that destination
-    } else {
-      let index = locate(current, rule.match, rule.offset);
-      while (index >= 0) {
-        positions.push(index);
-        if (rule.offset != null) break;
-        index = locate(current, rule.match, index + size);
+
+  const ensureDecrypted = () => {
+    if (!decAttempted) {
+      decAttempted = true;
+      if (teaKey && rudp && rudp.isRudp) {
+        decInfo = decryptPacket(payload, teaKey);
+        if (decInfo) plainBuf = Buffer.from(decInfo.plain);
       }
     }
+    return plainBuf;
+  };
+
+  const flushPlain = () => {
+    if (!plainDirty || !decInfo) return;
+    const reenc = reencryptPacket(current, decInfo.header, plainBuf, teaKey);
+    if (reenc) current = reenc;
+    plainDirty = false;
+  };
+
+  for (const rule of rules) {
+    if (!matchesMetadata(rule, dir, payload, isFeatureOn, dst, rudp)) continue;
+
+    let target = current;
+    if (rule.decrypted) {
+      target = ensureDecrypted();
+      if (!target) continue;
+    }
+
+    const positions = collectPositions(target, rule);
     if (!positions.length) continue;
+
     matched.push(rule.id);
-    if (rule.action === 'drop') return { payloads: [], delays: [], matched };
+    if (rule.action === 'drop') return { payloads: [], delays: [], matched, rudp };
     if (rule.action === 'delay') {
       delays[0] += rule.delayMs;
       if (rule.stop) break;
       continue;
     }
-    if (rule.action === 'replace' || rule.action === 'replay') {
+    if ((rule.action === 'replace' || rule.action === 'replay') && rule.replace) {
       const replacement = Buffer.from(rule.replace, 'hex');
-      const out = Buffer.from(current);
+      const out = Buffer.from(target);
       for (const pos of positions) replacement.copy(out, pos);
-      current = out;
+      if (rule.decrypted) {
+        plainBuf = out;
+        plainDirty = true;
+      } else {
+        current = out;
+      }
     }
     if (rule.action === 'replay') {
+      flushPlain();
       for (let n = 1; n < rule.count; n++) {
         extra.push(Buffer.from(current));
         delays.push(0);
@@ -121,12 +200,33 @@ function applyRules(rules, dir, payload, isFeatureOn = () => true, dst = '') {
     }
     if (rule.stop) break;
   }
-  return { payloads: [current, ...extra], delays, matched };
+
+  flushPlain();
+  return { payloads: [current, ...extra], delays, matched, rudp };
 }
 
-function createEngine({ limit = 200, rulesFile = null, log = () => {}, isFeatureOn = () => true, profiles = {} } = {}) {
+function summarizeRudp(header, plain) {
+  if (!header) return null;
+  const out = {
+    isRudp: header.isRudp,
+    seq: header.seq,
+    channel: header.channel,
+    flags: header.flags,
+    cmd: header.cmd,
+    xor: header.xor,
+    payloadLen: header.payloadLen,
+    encrypted: header.encrypted,
+  };
+  if (plain) {
+    out.decLen = plain.length;
+    out.decHex = plain.length > 256 ? plain.subarray(0, 256).toString('hex') + '...' : plain.toString('hex');
+  }
+  return out;
+}
+
+function createEngine({ limit = 200, rulesFile = null, teaKey = null, log = () => {}, isFeatureOn = () => true, profiles = {} } = {}) {
   let rules = rulesFile ? loadRules(rulesFile) : [];
-  // Profile mac dinh theo feature: chi chay khi feature tuong ung BAT.
+  let teaKeyBuf = cleanTeaKey(teaKey);
   const profileRules = [];
   let profileId = 900001;
   for (const [feature, list] of Object.entries(profiles)) {
@@ -139,6 +239,7 @@ function createEngine({ limit = 200, rulesFile = null, log = () => {}, isFeature
   let nextId = rules.reduce((max, rule) => Math.max(max, rule.id), 0) + 1;
   const packets = [];
   const hits = new Map();
+  const rudpEndpoints = new Map();
 
   function persist() {
     if (!rulesFile) return;
@@ -149,10 +250,70 @@ function createEngine({ limit = 200, rulesFile = null, log = () => {}, isFeature
     }
   }
 
+  function recordRudpEndpoint(dst, dir, header, plain) {
+    if (!header || !dst) return;
+    if (!rudpEndpoints.has(dst) && rudpEndpoints.size >= 100) {
+      const oldest = rudpEndpoints.keys().next().value;
+      rudpEndpoints.delete(oldest);
+    }
+    let entry = rudpEndpoints.get(dst);
+    if (!entry) {
+      entry = {
+        dst,
+        packets: 0,
+        rudpPackets: 0,
+        ctrlPackets: 0,
+        decrypted: 0,
+        seqGaps: 0,
+        lastSeq: { c2s: null, s2c: null },
+        lastXor: null,
+        cmds: {},
+        lastAt: 0,
+      };
+      rudpEndpoints.set(dst, entry);
+    }
+    entry.packets += 1;
+    entry.lastXor = header.xor;
+    entry.lastAt = Date.now();
+    if (header.isRudp) {
+      entry.rudpPackets += 1;
+      const prev = entry.lastSeq[dir];
+      if (prev != null && header.seq > prev + 1 && header.seq - prev < 1000) {
+        entry.seqGaps += header.seq - prev - 1;
+      }
+      if (prev == null || header.seq > prev || prev - header.seq > 60000) {
+        entry.lastSeq[dir] = header.seq;
+      }
+    } else {
+      entry.ctrlPackets += 1;
+    }
+    const cmdKey = '0x' + header.cmd.toString(16).padStart(4, '0');
+    entry.cmds[cmdKey] = (entry.cmds[cmdKey] || 0) + 1;
+    if (plain) entry.decrypted += 1;
+  }
+
   function capture(dir, data, meta = {}) {
-    const hex = data.length > 256 ? data.subarray(0, 256).toString('hex') + '...' : data.toString('hex');
-    packets.push({ at: Date.now(), dir, len: data.length, hex, ...meta });
+    const skipRudp = meta.proto === 'tcp';
+    const header = skipRudp ? null : parseHeader(data);
+    let dec = null;
+    if (header && header.isRudp && teaKeyBuf) {
+      dec = decryptPacket(data, teaKeyBuf);
+    }
+    if (header && meta.dst) recordRudpEndpoint(meta.dst, dir, header, dec ? dec.plain : null);
+    const hex = data.length > 1024 ? data.subarray(0, 1024).toString('hex') + '...' : data.toString('hex');
+    const rudp = meta.rudp !== undefined ? meta.rudp : summarizeRudp(header, dec ? dec.plain : null);
+    const record = { at: Date.now(), dir, len: data.length, hex, ...meta };
+    if (rudp) record.rudp = rudp;
+    packets.push(record);
     while (packets.length > limit) packets.shift();
+  }
+
+  function getTeaKeyInfo() {
+    return {
+      configured: Boolean(teaKeyBuf),
+      len: teaKeyBuf ? teaKeyBuf.length : 0,
+      fingerprint: teaKeyBuf ? teaKeyBuf.subarray(0, 4).toString('hex') + '...' : '',
+    };
   }
 
   return {
@@ -186,9 +347,12 @@ function createEngine({ limit = 200, rulesFile = null, log = () => {}, isFeature
       persist();
       return [];
     },
-    profiles: () => profileRules.map(rule => ({ ...rule })),
-    apply(dir, payload, dst = '') {
-      const result = applyRules([...profileRules, ...rules], dir, payload, isFeatureOn, dst);
+    profiles: () => profileRules.map(rule => ({ ...rule, hits: hits.get(rule.id) || 0 })),
+    apply(dir, payload, dst = '', opts = {}) {
+      const result = applyRules([...profileRules, ...rules], dir, payload, isFeatureOn, dst, {
+        teaKey: teaKeyBuf,
+        ...opts,
+      });
       for (const id of result.matched) hits.set(id, (hits.get(id) || 0) + 1);
       return result;
     },
@@ -209,16 +373,41 @@ function createEngine({ limit = 200, rulesFile = null, log = () => {}, isFeature
       if (imported) persist();
       return imported;
     },
+    setTeaKey(hex) {
+      if (hex === null || hex === undefined || String(hex).trim() === '') {
+        teaKeyBuf = null;
+        return getTeaKeyInfo();
+      }
+      const parsed = cleanTeaKey(String(hex));
+      if (!parsed) return null;
+      teaKeyBuf = parsed;
+      return getTeaKeyInfo();
+    },
+    getTeaKeyInfo,
+    rudpStats() {
+      return {
+        teaKey: getTeaKeyInfo(),
+        endpoints: Array.from(rudpEndpoints.values()).sort((a, b) => b.lastAt - a.lastAt),
+      };
+    },
     capture,
     packets(filter = {}) {
       let list = packets.map(packet => ({ ...packet }));
       if (filter.dir) list = list.filter(packet => packet.dir === filter.dir);
-      const limit = Number(filter.limit);
-      if (Number.isSafeInteger(limit) && limit > 0) list = list.slice(-limit);
+      if (filter.dst) {
+        const needle = String(filter.dst).toLowerCase();
+        list = list.filter(packet => typeof packet.dst === 'string' && packet.dst.toLowerCase().includes(needle));
+      }
+      if (filter.rudp === true || filter.rudp === '1' || filter.rudp === 'true') {
+        list = list.filter(packet => packet.rudp && packet.rudp.isRudp);
+      }
+      const max = Number(filter.limit);
+      if (Number.isSafeInteger(max) && max > 0) list = list.slice(-max);
       return list;
     },
     clearPackets() {
       packets.length = 0;
+      rudpEndpoints.clear();
     },
   };
 }

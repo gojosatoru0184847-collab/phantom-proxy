@@ -2,9 +2,10 @@
 const $ = id => document.getElementById(id);
 const featureState = {};
 let captures = [];
-const profileState = {};
+let profileState = {};
 let stream;
 let retryTimer;
+let pktTimer = null;
 let stopped = false;
 
 async function api(route, options = {}) {
@@ -106,7 +107,55 @@ async function pollStats() {
   }
 }
 
+async function loadProfiles() {
+  try {
+    const data = await api('profiles');
+    const counts = {};
+    for (const rule of data.profiles || []) {
+      if (rule.feature) counts[rule.feature] = (counts[rule.feature] || 0) + 1;
+    }
+    profileState = counts;
+    if (Object.keys(featureState).length) renderFeatures({ ...featureState });
+  } catch {}
+}
+
+function renderTeaInfo(info) {
+  if (!info || !info.configured) {
+    $('tea-status').textContent = 'TeaKey: chua cau hinh (header van auto-decode 1-byte XOR)';
+  } else {
+    $('tea-status').textContent = 'TeaKey: DA NAP (' + info.fingerprint + ', 16 bytes) -> dang giai ma RUDP payload';
+  }
+}
+
+async function loadRudpStatus() {
+  try {
+    const data = await api('rudp/status');
+    renderTeaInfo(data.teaKey);
+    const lines = (data.endpoints || []).map(ep => {
+      const cmds = Object.entries(ep.cmds || {}).map(([k, v]) => k + ':' + v).join(' ');
+      return ep.dst + ' | rudp=' + ep.rudpPackets + ' ctrl=' + ep.ctrlPackets +
+        ' dec=' + ep.decrypted + ' gaps=' + ep.seqGaps +
+        (ep.lastXor != null ? ' xor=0x' + ep.lastXor.toString(16).padStart(2, '0') : '') +
+        (cmds ? ' [' + cmds + ']' : '');
+    });
+    $('rudp-endpoints-box').textContent = lines.join('\n') || 'chua co RUDP session';
+  } catch (error) {
+    $('rudp-endpoints-box').textContent = error.message;
+  }
+}
+
 // ---- packet rules ----
+function describeRule(rule) {
+  const parts = ['#' + rule.id, rule.dir];
+  if (rule.match) parts.push(rule.match);
+  else if (rule.rudpOnly || rule.rudpCmd != null) parts.push('RUDP');
+  else parts.push('*');
+  if (rule.action === 'drop') parts.push('-> drop');
+  else if (rule.action === 'delay') parts.push('-> delay ' + rule.delayMs + 'ms');
+  else parts.push('-> ' + (rule.replace || '(same)') + ' (' + rule.action + (rule.count > 1 ? ' x' + rule.count : '') + ')');
+  return parts.join(' ');
+}
+
 function renderRules(rules) {
   const list = $('rules-list');
   list.replaceChildren();
@@ -123,15 +172,15 @@ function renderRules(rules) {
     const info = document.createElement('div');
     const title = document.createElement('div');
     title.className = 'feat-name';
-    title.textContent = '#' + rule.id + ' ' + rule.dir + ' ' + rule.match +
-      (rule.action === 'drop' ? ' -> drop'
-        : rule.action === 'delay' ? ' -> delay ' + rule.delayMs + 'ms'
-        : ' -> ' + rule.replace + ' (' + rule.action + (rule.count > 1 ? ' x' + rule.count : '') + ')');
+    title.textContent = describeRule(rule);
     const subtitle = document.createElement('div');
     subtitle.className = 'feat-sub';
     subtitle.textContent = 'khop ' + rule.hits + ' lan' +
       (rule.feature ? ' · feature ' + rule.feature : '') +
       (rule.dst ? ' · dst ' + rule.dst : '') +
+      (rule.minLen != null || rule.maxLen != null ? ' · len ' + (rule.minLen ?? 0) + '..' + (rule.maxLen ?? '∞') : '') +
+      (rule.rudpCmd != null ? ' · cmd 0x' + rule.rudpCmd.toString(16) : (rule.rudpOnly ? ' · RUDP' : '')) +
+      (rule.decrypted ? ' · TEA dec' : '') +
       (rule.stop ? ' · stop' : '') +
       (rule.offset != null ? ' · offset ' + rule.offset : '');
     info.append(title, subtitle);
@@ -173,16 +222,65 @@ async function loadRules() {
 }
 
 function renderPackets(packets) {
-  const lines = packets.slice(-20).map(packet =>
-    new Date(packet.at).toLocaleTimeString() + ' ' + packet.dir + ' ' + packet.len + 'b ' +
-    packet.hex + (packet.matched.length ? '  [rule ' + packet.matched.join(',') + ']' : ''));
+  const lines = packets.slice(-30).map(packet => {
+    const matched = Array.isArray(packet.matched) && packet.matched.length
+      ? ' [rule ' + packet.matched.join(',') + ']' : '';
+    const dst = packet.dst ? ' ' + packet.dst : '';
+    let rudpTag = '';
+    if (packet.rudp) {
+      const r = packet.rudp;
+      rudpTag = r.isRudp
+        ? ' [RUDP seq=' + r.seq + ' ch=' + r.channel + ' fl=0x' + r.flags.toString(16) +
+          ' cmd=0x' + r.cmd.toString(16).padStart(4, '0') + ' xor=0x' + r.xor.toString(16).padStart(2, '0') +
+          (r.decHex ? ' dec=' + r.decHex : '') + ']'
+        : ' [CTRL cmd=0x' + r.cmd.toString(16).padStart(4, '0') + ' xor=0x' + r.xor.toString(16).padStart(2, '0') + ']';
+    }
+    return new Date(packet.at).toLocaleTimeString() + ' ' + packet.dir + dst + ' ' +
+      packet.len + 'b' + rudpTag + ' ' + packet.hex + matched;
+  });
   $('packets-box').textContent = lines.join('\n') || 'chua co packet';
 }
 
 async function loadPackets() {
-  try { renderPackets((await api('packets')).packets); }
+  const params = new URLSearchParams();
+  const dir = $('pkt-filter-dir') ? $('pkt-filter-dir').value : '';
+  const dst = $('pkt-filter-dst') ? $('pkt-filter-dst').value.trim() : '';
+  const rudp = $('pkt-filter-rudp') ? $('pkt-filter-rudp').checked : false;
+  if (dir) params.set('dir', dir);
+  if (dst) params.set('dst', dst);
+  if (rudp) params.set('rudp', '1');
+  const qs = params.toString();
+  try { renderPackets((await api('packets' + (qs ? '?' + qs : ''))).packets); }
   catch (error) { $('packets-box').textContent = error.message; }
 }
+
+$('btn-tea-set').addEventListener('click', async () => {
+  const key = $('tea-key-input').value.trim();
+  $('btn-tea-set').disabled = true;
+  try {
+    const info = await api('rudp/key', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ key }),
+    });
+    renderTeaInfo(info);
+    await Promise.allSettled([loadRudpStatus(), loadPackets()]);
+  } catch (error) { $('tea-status').textContent = error.message; }
+  finally { $('btn-tea-set').disabled = false; }
+});
+
+$('btn-tea-clear').addEventListener('click', async () => {
+  try {
+    const info = await api('rudp/key', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ key: '' }),
+    });
+    $('tea-key-input').value = '';
+    renderTeaInfo(info);
+    await Promise.allSettled([loadRudpStatus(), loadPackets()]);
+  } catch (error) { $('tea-status').textContent = error.message; }
+});
+
+$('btn-rudp-refresh').addEventListener('click', loadRudpStatus);
 
 $('btn-rule-add').addEventListener('click', async () => {
   const rule = {
@@ -198,6 +296,14 @@ $('btn-rule-add').addEventListener('click', async () => {
   if (rule.action === 'delay') rule.delay_ms = Number($('rule-delay').value) || 100;
   const offset = $('rule-offset').value.trim();
   if (offset !== '') rule.offset = Number(offset);
+  const minLen = $('rule-min-len') ? $('rule-min-len').value.trim() : '';
+  const maxLen = $('rule-max-len') ? $('rule-max-len').value.trim() : '';
+  const rudpCmd = $('rule-rudp-cmd') ? $('rule-rudp-cmd').value.trim() : '';
+  if (minLen !== '') rule.min_len = Number(minLen);
+  if (maxLen !== '') rule.max_len = Number(maxLen);
+  if (rudpCmd !== '') rule.rudp_cmd = rudpCmd;
+  if ($('rule-rudp-only') && $('rule-rudp-only').checked) rule.rudp_only = true;
+  if ($('rule-decrypted') && $('rule-decrypted').checked) rule.decrypted = true;
   $('btn-rule-add').disabled = true;
   try {
     const result = await api('rules', {
@@ -211,8 +317,34 @@ $('btn-rule-add').addEventListener('click', async () => {
   } catch (error) { $('rule-status').textContent = error.message; }
   finally { $('btn-rule-add').disabled = false; }
 });
+
 $('btn-packets-refresh').addEventListener('click', loadPackets);
-$('btn-rules-export').addEventListener('click', () => window.open('/api/v1/rules/export', '_blank'));
+$('pkt-filter-dir').addEventListener('change', loadPackets);
+$('pkt-filter-rudp').addEventListener('change', loadPackets);
+$('pkt-auto').addEventListener('change', () => {
+  clearInterval(pktTimer);
+  pktTimer = null;
+  if ($('pkt-auto').checked) {
+    pktTimer = setInterval(() => Promise.allSettled([loadPackets(), loadRudpStatus()]), 2000);
+  }
+});
+
+$('btn-rules-export').addEventListener('click', async () => {
+  try {
+    const response = await fetch('/api/v1/rules/export', { headers: window.VoltAuth.headers() });
+    if (!response.ok) throw new Error('HTTP ' + response.status);
+    const blob = await response.blob();
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = 'phantom-rules.json';
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+  } catch (error) { $('rule-status').textContent = error.message; }
+});
+
 $('btn-rules-import').addEventListener('click', () => $('rules-file').click());
 $('rules-file').addEventListener('change', async event => {
   const file = event.target.files[0];
@@ -228,8 +360,9 @@ $('rules-file').addEventListener('change', async event => {
   } catch (error) { $('rule-status').textContent = error.message; }
   event.target.value = '';
 });
+
 $('btn-packets-clear').addEventListener('click', async () => {
-  try { await api('packets/clear', { method: 'POST' }); await loadPackets(); }
+  try { await api('packets/clear', { method: 'POST' }); await Promise.allSettled([loadPackets(), loadRudpStatus()]); }
   catch (error) { $('packets-box').textContent = error.message; }
 });
 
@@ -272,6 +405,9 @@ function connectEvents() {
   stream.addEventListener('rules', event => {
     try { renderRules(JSON.parse(event.data).rules || []); } catch {}
   });
+  stream.addEventListener('rudp_key', event => {
+    try { renderTeaInfo(JSON.parse(event.data)); } catch {}
+  });
 }
 
 $('btn-reset').addEventListener('click', async () => {
@@ -282,11 +418,17 @@ $('btn-reset').addEventListener('click', async () => {
   } catch (error) { log(error.message, 'err'); }
   finally { $('btn-reset').disabled = false; }
 });
-window.addEventListener('volt-auth', () => Promise.allSettled([pollStats(), loadConfig()]));
+
+function loadProtected() {
+  return Promise.allSettled([pollStats(), loadConfig(), loadProfiles(), loadRules(), loadPackets(), loadRudpStatus()]);
+}
+
+window.addEventListener('volt-auth', loadProtected);
 const polling = setInterval(pollStats, 5000);
 window.addEventListener('pagehide', () => {
   stopped = true;
   clearInterval(polling);
+  clearInterval(pktTimer);
   clearTimeout(retryTimer);
   if (stream) stream.close();
 });
@@ -295,12 +437,9 @@ window.addEventListener('pageshow', event => { if (event.persisted) location.rel
 
 async function init() {
   try {
-    const [health, features, metadata, profiles] = await Promise.all([
-      api('health'), api('features'), api('captures'), api('profiles'),
+    const [health, features, metadata] = await Promise.all([
+      api('health'), api('features'), api('captures'),
     ]);
-    for (const rule of metadata.profiles || []) {
-      if (rule.feature) profileState[rule.feature] = (profileState[rule.feature] || 0) + 1;
-    }
     captures = metadata.captures;
     renderFeatures(features.features);
     log('API online · ' + health.runtime, 'ok');
@@ -311,6 +450,6 @@ async function init() {
     $('conn-badge').className = 'badge err';
     retryTimer = setTimeout(init, 3000);
   }
-  await Promise.allSettled([pollStats(), loadConfig(), loadRules(), loadPackets()]);
+  await loadProtected();
 }
 init();

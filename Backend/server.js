@@ -27,7 +27,14 @@ function main() {
   const profilesPath = path.join(cfg.root, 'Features', 'profiles.json');
   let profiles = {};
   try { profiles = JSON.parse(fs.readFileSync(profilesPath, 'utf8')); } catch { profiles = {}; }
-  const engine = createEngine({ limit: cfg.captureLimit, rulesFile: cfg.rulesFile, log, profiles, isFeatureOn: name => features.snapshot()[name] === true });
+  const engine = createEngine({
+    limit: cfg.captureLimit,
+    rulesFile: cfg.rulesFile,
+    teaKey: cfg.teaKey,
+    log,
+    profiles,
+    isFeatureOn: name => features.snapshot()[name] === true,
+  });
   const udp = createUdpRelay(cfg, stats, log, engine);
   const tcp = createTcpRelay(cfg, stats, log, engine);
   const socks = createSocksServer(cfg, stats, log, engine);

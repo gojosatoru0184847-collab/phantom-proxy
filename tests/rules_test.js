@@ -5,6 +5,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { createEngine, applyRules, normalizeRule } = require('../Wire/rules');
+const { cleanTeaKey, parseHeader, qqTeaDecrypt, qqTeaEncrypt, decryptPacket, reencryptPacket } = require('../Wire/rudp');
 
 let passed = 0;
 function check(name, fn) {
@@ -77,9 +78,12 @@ check('mask ?? : byte bat ky', () => {
   assert.equal(applyRules(rules, 'c2s', hex('aa55dd')).matched.length, 0);
 });
 check('mask ?? : chi match hex dung', () => {
-  const rules = [normalizeRule({ match: '?e?d', replace: '00000000' }, 0)];
+  const rules = [normalizeRule({ match: '???e???d', replace: '00000000' }, 0)];
   assert.equal(applyRules(rules, 'c2s', hex('aa0ebb0d')).matched.length, 1);
   assert.equal(applyRules(rules, 'c2s', hex('aa0ebb0e')).matched.length, 0);
+  const nibble = [normalizeRule({ match: '?e?d', replace: '0000' }, 0)];
+  assert.equal(asHex(applyRules(nibble, 'c2s', hex('5e9d')).payloads[0]), '0000');
+  assert.equal(applyRules(nibble, 'c2s', hex('5f9d')).matched.length, 0);
 });
 check('stop: dung xu ly rule sau', () => {
   const r1 = normalizeRule({ match: 'aa', replace: 'bb', stop: true }, 0);
@@ -166,5 +170,95 @@ check('engine: capture ring gioi han + clear', () => {
   assert.equal(packets[2].hex, '04');
   engine.clearPackets();
   assert.equal(engine.packets().length, 0);
+});
+
+function buildRudpPacket({ seq = 1, channel = 14, flags = 1, cmd = 0x0012, xor = 0xea, payload = Buffer.alloc(16, 0xaa) } = {}) {
+  const buf = Buffer.alloc(10 + payload.length);
+  buf[0] = 0x99;
+  buf[1] = 0x22;
+  buf[2] = ((seq >> 8) & 0xff) ^ xor;
+  buf[3] = (seq & 0xff) ^ xor;
+  buf[4] = channel ^ xor;
+  buf[5] = flags ^ xor;
+  buf[6] = (cmd & 0xff) ^ xor;
+  buf[7] = ((cmd >> 8) & 0xff) ^ xor;
+  buf[8] = (payload.length & 0xff) ^ xor;
+  buf[9] = ((payload.length >> 8) & 0xff) ^ xor;
+  payload.copy(buf, 10);
+  return buf;
+}
+
+check('rudp: parseHeader nhan dien 10-byte RUDP va 8-byte CTRL', () => {
+  const pkt = buildRudpPacket({ seq: 0x0123, channel: 14, flags: 1, cmd: 0x0315, xor: 0xea, payload: Buffer.alloc(24, 7) });
+  const h = parseHeader(pkt);
+  assert.ok(h && h.isRudp);
+  assert.equal(h.xor, 0xea);
+  assert.equal(h.seq, 0x0123);
+  assert.equal(h.channel, 14);
+  assert.equal(h.cmd, 0x0315);
+  assert.equal(h.payloadLen, 24);
+
+  const ctrl = Buffer.from([0x77, 0x11, 0x00 ^ 0x42, 0x00 ^ 0x42, 0x05 ^ 0x42, 0x00 ^ 0x42, 4 ^ 0x42, 0 ^ 0x42, 1, 2, 3, 4]);
+  const hc = parseHeader(ctrl);
+  assert.ok(hc && !hc.isRudp);
+  assert.equal(hc.xor, 0x42);
+  assert.equal(hc.cmd, 5);
+  assert.equal(parseHeader(Buffer.from([1, 2, 3, 4])), null);
+});
+
+check('rudp: QQ-TEA encrypt/decrypt round-trip 0..48 byte', () => {
+  const key = cleanTeaKey('00112233445566778899aabbccddeeff');
+  assert.equal(key.length, 16);
+  for (let n = 0; n <= 48; n++) {
+    const plain = Buffer.alloc(n);
+    for (let i = 0; i < n; i++) plain[i] = (i * 13 + n) & 0xff;
+    const enc = qqTeaEncrypt(plain, key, Buffer.from([0x12, 0x34]));
+    assert.equal(enc.length % 8, 0);
+    const dec = qqTeaDecrypt(enc, key);
+    assert.deepEqual(dec, plain);
+  }
+  const wrongKey = cleanTeaKey('ffffffffffffffffffffffffffffffff');
+  assert.equal(qqTeaDecrypt(qqTeaEncrypt(Buffer.from('test-payload'), key), wrongKey), null);
+});
+
+check('rules + rudp: filter rudp_only/rudp_cmd/len + persistence delay_ms', () => {
+  const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'phantom-rudp-')), 'rules.json');
+  const engine = createEngine({ rulesFile: file });
+  const r = engine.add({ dir: 's2c', rudp_only: true, rudp_cmd: '0x0315', min_len: 20, max_len: 40, action: 'delay', delay_ms: 400 });
+  assert.ok(r);
+  assert.equal(r.delayMs, 400);
+  const reloaded = createEngine({ rulesFile: file });
+  assert.equal(reloaded.list()[0].delayMs, 400);
+  assert.equal(reloaded.list()[0].rudpCmd, 0x0315);
+
+  const matchPkt = buildRudpPacket({ cmd: 0x0315, payload: Buffer.alloc(16, 1) });
+  const wrongCmd = buildRudpPacket({ cmd: 0x0002, payload: Buffer.alloc(16, 1) });
+  assert.equal(reloaded.apply('s2c', matchPkt, '1.2.3.4:10018').delays[0], 400);
+  assert.equal(reloaded.apply('s2c', wrongCmd, '1.2.3.4:10018').delays[0], 0);
+  assert.equal(reloaded.apply('s2c', Buffer.alloc(26, 0xaa), '1.2.3.4:443').delays[0], 0);
+  fs.rmSync(path.dirname(file), { recursive: true, force: true });
+});
+
+check('rules + rudp: decrypted QQ-TEA rewrite & packet capture stats', () => {
+  const keyHex = '00112233445566778899aabbccddeeff';
+  const engine = createEngine({ teaKey: keyHex });
+  const plain = hex('11223344aabbccdd');
+  const encPayload = qqTeaEncrypt(plain, cleanTeaKey(keyHex));
+  const wire = buildRudpPacket({ seq: 5, cmd: 0x0101, payload: encPayload });
+
+  engine.add({ dir: 'c2s', rudp_only: true, decrypted: true, match: 'aabb', replace: 'eeff' });
+  const out = engine.apply('c2s', wire, '148.222.88.13:10018');
+  assert.deepEqual(out.matched, [1]);
+  assert.equal(out.payloads[0].length, wire.length);
+  const decAfter = decryptPacket(out.payloads[0], cleanTeaKey(keyHex));
+  assert.ok(decAfter);
+  assert.equal(asHex(decAfter.plain), '11223344eeffccdd');
+
+  engine.capture('c2s', buildRudpPacket({ seq: 1, cmd: 0x0101, payload: encPayload }), { dst: '148.222.88.13:10018' });
+  engine.capture('c2s', buildRudpPacket({ seq: 4, cmd: 0x0101, payload: encPayload }), { dst: '148.222.88.13:10018' });
+  const stats = engine.rudpStats();
+  assert.equal(stats.teaKey.configured, true);
+  assert.equal(stats.endpoints[0].seqGaps, 2);
+  assert.equal(engine.packets({ rudp: true, dst: '10018' }).length, 2);
 });
 console.log(`\n${passed} semakan lulus`);

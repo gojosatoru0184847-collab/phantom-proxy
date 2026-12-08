@@ -4,6 +4,7 @@
 // the real destination - so the original destination is preserved per packet.
 const dgram = require('node:dgram');
 const net = require('node:net');
+const { createDelayedWriter } = require('./tcp');
 
 const REPLY = { ok: 0, fail: 1, notAllowed: 2, unreachable: 4, refused: 5, ttl: 6, unsupported: 7, atyp: 8 };
 
@@ -50,32 +51,57 @@ function addressBytes(host, port) {
   return Buffer.concat([head, name, tail]);
 }
 
+function localUdpReplyHost(client, fallbackHost) {
+  let addr = client.localAddress || '';
+  if (addr.startsWith('::ffff:')) addr = addr.slice(7);
+  if (net.isIPv4(addr) && addr !== '0.0.0.0') return addr;
+  if (net.isIPv4(fallbackHost) && fallbackHost !== '0.0.0.0') return fallbackHost;
+  return '127.0.0.1';
+}
+
 function createSocksServer(cfg, stats, log, engine) {
   const port = cfg.socksPort;
   const host = cfg.socksHost;
-  const udpSessions = new Map(); // "clientIp:clientPort|dest" -> { socket, timer }
+  const maxSessions = cfg.maxSessions || 512;
+  const udpSessions = new Map(); // "clientIp:clientPort|dest" -> session
   const udp = dgram.createSocket('udp4');
   const control = new Set();
+  const tcpWriters = new Set();
+  let stopping = false;
 
   function process(dir, data, meta) {
     if (!engine) return { payloads: [data], delays: [0] };
-    const result = engine.apply(dir, data, meta && meta.dst ? meta.dst : '');
-    engine.capture(dir, data, { proto: 'socks', ...meta, matched: result.matched });
+    const isTcp = Boolean(meta && meta.transport === 'tcp');
+    const result = engine.apply(dir, data, meta && meta.dst ? meta.dst : '', isTcp ? { parsedHeader: null } : {});
+    engine.capture(dir, data, { proto: isTcp ? 'tcp' : 'socks', ...meta, matched: result.matched });
     if (result.matched.length) stats.socks_mutated = (stats.socks_mutated || 0) + 1;
     if (!result.payloads.length) stats.socks_drop = (stats.socks_drop || 0) + 1;
     return result;
   }
-  function writeAll(sock, result) {
-    result.payloads.forEach((payload, i) => {
-      const delay = result.delays[i] || 0;
-      if (delay > 0) setTimeout(() => sock.write(payload), delay).unref();
-      else sock.write(payload);
-    });
+
+  function removeUdpSession(key, session) {
+    if (udpSessions.get(key) !== session) return;
+    udpSessions.delete(key);
+    session.closed = true;
+    clearTimeout(session.timer);
+    try { session.socket.close(); } catch {}
+  }
+
+  function sendUdpUpstream(session, payload) {
+    if (stopping || session.closed) return;
+    try {
+      session.socket.send(payload, error => { if (!error) stats.udp_tx++; });
+    } catch {}
+  }
+
+  function scheduleUdpUpstream(session, payload, delay) {
+    if (delay > 0) setTimeout(() => sendUdpUpstream(session, payload), delay).unref();
+    else sendUdpUpstream(session, payload);
   }
 
   // ---- UDP ASSOCIATE data plane ----
   udp.on('message', (msg, remote) => {
-    if (msg.length < 10 || msg[0] !== 0 || msg[1] !== 0) return;
+    if (stopping || msg.length < 10 || msg[0] !== 0 || msg[1] !== 0) return;
     const frag = msg[2];
     const dest = parseAddress(msg, 4, msg[3]);
     if (!dest || frag !== 0) return;
@@ -84,14 +110,21 @@ function createSocksServer(cfg, stats, log, engine) {
     const key = remote.address + ':' + remote.port + '|' + dest.host + ':' + dest.port;
     let session = udpSessions.get(key);
     if (!session) {
+      if (udpSessions.size >= maxSessions) return;
       const socket = dgram.createSocket('udp4');
-      session = { socket, ready: false, queue: [], timer: null };
+      session = { socket, ready: false, closed: false, queue: [], timer: null };
       udpSessions.set(key, session);
       socket.on('message', reply => {
+        if (stopping || session.closed || udpSessions.get(key) !== session) return;
         const replyResult = process('s2c', reply, { dst: dest.host + ':' + dest.port });
         replyResult.payloads.forEach((out, i) => {
           const packet = Buffer.concat([Buffer.from([0, 0, 0]), addressBytes(dest.host, dest.port), out]);
-          const send = () => udp.send(packet, remote.port, remote.address, error => { if (!error) stats.udp_tx++; });
+          const send = () => {
+            if (stopping || session.closed) return;
+            try {
+              udp.send(packet, remote.port, remote.address, error => { if (!error) stats.udp_tx++; });
+            } catch {}
+          };
           const delay = replyResult.delays[i] || 0;
           if (delay > 0) setTimeout(send, delay).unref();
           else send();
@@ -99,42 +132,42 @@ function createSocksServer(cfg, stats, log, engine) {
       });
       socket.on('error', error => {
         log('warn', 'SOCKS UDP upstream: ' + error.message);
-        clearTimeout(session.timer);
-        udpSessions.delete(key);
-        try { socket.close(); } catch {}
+        removeUdpSession(key, session);
       });
       socket.connect(dest.port, dest.host, () => {
+        if (stopping || session.closed || udpSessions.get(key) !== session) return;
         session.ready = true;
-        for (const payload of session.queue) session.socket.send(payload, error => { if (!error) stats.udp_tx++; });
+        for (const item of session.queue) scheduleUdpUpstream(session, item.payload, item.delay);
         session.queue = [];
       });
     }
     clearTimeout(session.timer);
-    session.timer = setTimeout(() => {
-      udpSessions.delete(key);
-      try { session.socket.close(); } catch {}
-    }, cfg.idleMs);
+    session.timer = setTimeout(() => removeUdpSession(key, session), cfg.idleMs);
     session.timer.unref();
     const result = process('c2s', payload, { dst: dest.host + ':' + dest.port });
     result.payloads.forEach((out, i) => {
       const delay = result.delays[i] || 0;
       if (session.ready) {
-        const send = () => session.socket.send(out, error => { if (!error) stats.udp_tx++; });
-        if (delay > 0) setTimeout(send, delay).unref();
-        else send();
-      } else session.queue.push(Buffer.from(out));
+        scheduleUdpUpstream(session, out, delay);
+      } else if (session.queue.length < 64) {
+        session.queue.push({ payload: Buffer.from(out), delay });
+      }
     });
   });
 
   // ---- TCP: handshake, CONNECT, UDP ASSOCIATE control ----
   const server = net.createServer({ allowHalfOpen: true }, client => {
+    if (control.size >= maxSessions) return client.destroy();
     control.add(client);
     let phase = 'greeting';
     let pending = Buffer.alloc(0);
 
     function reply(code, bindHost = '0.0.0.0', bindPort = 0) {
+      if (client.destroyed || !client.writable) return;
       const head = Buffer.from([5, code, 0]);
-      client.write(Buffer.concat([head, addressBytes(bindHost, bindPort)]));
+      try {
+        client.write(Buffer.concat([head, addressBytes(bindHost, bindPort)]));
+      } catch {}
     }
 
     function onData(chunk) {
@@ -151,12 +184,17 @@ function createSocksServer(cfg, stats, log, engine) {
       if (phase === 'request') {
         if (pending.length < 4) return;
         const cmd = pending[1];
-        const dest = parseAddress(pending, 4, pending[3]);
+        const atyp = pending[3];
+        if (atyp !== 1 && atyp !== 3 && atyp !== 4) {
+          reply(REPLY.atyp);
+          return client.destroy();
+        }
+        const dest = parseAddress(pending, 4, atyp);
         if (!dest) return;
         if (pending.length < 4 + dest.size) return;
         pending = pending.subarray(4 + dest.size);
         if (cmd === 3) {
-          reply(REPLY.ok, '127.0.0.1', port);
+          reply(REPLY.ok, localUdpReplyHost(client, host), port);
           phase = 'udp';
           client.off('data', onData);
           return;
@@ -165,24 +203,45 @@ function createSocksServer(cfg, stats, log, engine) {
         phase = 'connect';
         client.off('data', onData);
         const upstream = net.createConnection({ host: dest.host, port: dest.port, allowHalfOpen: true });
+        const upWriter = createDelayedWriter(upstream);
+        const clientWriter = createDelayedWriter(client);
+        tcpWriters.add(upWriter);
+        tcpWriters.add(clientWriter);
+        const cleanupWriters = () => {
+          upWriter.clear();
+          clientWriter.clear();
+          tcpWriters.delete(upWriter);
+          tcpWriters.delete(clientWriter);
+        };
         upstream.on('connect', () => {
+          if (client.destroyed) {
+            cleanupWriters();
+            return upstream.destroy();
+          }
+          const dst = dest.host + ':' + dest.port;
           reply(REPLY.ok, '0.0.0.0', 0);
           client.on('data', data => {
             stats.tcp_rx += data.length;
-            writeAll(upstream, process('c2s', data, { dst: dest.host + ':' + dest.port }));
+            upWriter.writeAll(process('c2s', data, { dst, transport: 'tcp' }));
           });
           upstream.on('data', data => {
             stats.tcp_tx += data.length;
-            writeAll(client, process('s2c', data, { dst: dest.host + ':' + dest.port }));
+            clientWriter.writeAll(process('s2c', data, { dst, transport: 'tcp' }));
           });
-          client.on('end', () => upstream.end());
-          upstream.on('end', () => client.end());
-          if (pending.length) upstream.write(pending);
+          client.on('end', () => upWriter.end());
+          upstream.on('end', () => clientWriter.end());
+          if (pending.length) {
+            const first = pending;
+            pending = Buffer.alloc(0);
+            stats.tcp_rx += first.length;
+            upWriter.writeAll(process('c2s', first, { dst, transport: 'tcp' }));
+          }
+          if (client.readableEnded) upWriter.end();
         });
-        upstream.on('error', () => { reply(REPLY.refused); client.destroy(); });
-        client.on('error', () => upstream.destroy());
-        upstream.on('close', () => client.destroy());
-        client.on('close', () => upstream.destroy());
+        upstream.on('error', () => { cleanupWriters(); reply(REPLY.refused); client.destroy(); });
+        client.on('error', () => { cleanupWriters(); upstream.destroy(); });
+        upstream.on('close', () => { cleanupWriters(); client.destroy(); });
+        client.on('close', () => { cleanupWriters(); upstream.destroy(); });
       }
     }
     client.on('data', onData);
@@ -208,12 +267,12 @@ function createSocksServer(cfg, stats, log, engine) {
       });
     },
     close() {
-      for (const [key, session] of udpSessions) {
-        clearTimeout(session.timer);
-        try { session.socket.close(); } catch {}
-        udpSessions.delete(key);
-      }
+      stopping = true;
+      for (const [key, session] of udpSessions) removeUdpSession(key, session);
+      for (const writer of tcpWriters) writer.clear();
+      tcpWriters.clear();
       for (const client of control) client.destroy();
+      control.clear();
       try { server.close(); } catch {}
       try { udp.close(); } catch {}
     },

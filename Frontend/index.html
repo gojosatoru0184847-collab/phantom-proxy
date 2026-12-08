@@ -43,6 +43,19 @@
     </div>
   </div>
 
+  <!-- rudp & qq-tea -->
+  <div class="panel">
+    <div class="panel-title">Free Fire RUDP &amp; QQ-TEA Key</div>
+    <div class="rule-form">
+      <input id="tea-key-input" placeholder="32 hex chars TeaKey (vd 00112233...)" aria-label="TEA key" style="flex:1;min-width:220px">
+      <button class="btn" id="btn-tea-set" type="button">Ap Dung Key</button>
+      <button class="btn danger" id="btn-tea-clear" type="button">Xoa Key</button>
+      <button class="btn" id="btn-rudp-refresh" type="button">Cap Nhat RUDP</button>
+    </div>
+    <p class="feat-sub" id="tea-status" role="status">TeaKey: chua cau hinh (header van auto-decode 1-byte XOR)</p>
+    <div class="cfg-box" id="rudp-endpoints-box">chua co RUDP session</div>
+  </div>
+
   <!-- packet rules -->
   <div class="panel">
     <div class="panel-title">Packet Rules</div>
@@ -59,8 +72,13 @@
       <input id="rule-count" type="number" min="1" max="5" value="1" style="width:64px" aria-label="replay count">
       <input id="rule-delay" type="number" min="1" max="2000" placeholder="delay ms" style="width:90px" aria-label="delay ms">
       <input id="rule-offset" type="number" min="0" placeholder="offset" style="width:84px" aria-label="offset">
+      <input id="rule-min-len" type="number" min="1" max="65535" placeholder="min len" style="width:84px" aria-label="min len">
+      <input id="rule-max-len" type="number" min="1" max="65535" placeholder="max len" style="width:84px" aria-label="max len">
+      <input id="rule-rudp-cmd" placeholder="cmd (vd 0x01)" style="width:100px" aria-label="rudp cmd">
       <select id="rule-feature" aria-label="feature"><option value="">always</option></select>
-      <label class="feat-sub" style="display:flex;align-items:center;gap:6px"><input id="rule-stop" type="checkbox"> stop</label>
+      <label class="feat-sub chk"><input id="rule-rudp-only" type="checkbox"> RUDP</label>
+      <label class="feat-sub chk"><input id="rule-decrypted" type="checkbox"> TEA dec</label>
+      <label class="feat-sub chk"><input id="rule-stop" type="checkbox"> stop</label>
       <button class="btn" id="btn-rule-add" type="button">Them Rule</button>
     </div>
     <p class="feat-sub" id="rule-status" role="status"></p>
@@ -69,6 +87,14 @@
       <button class="btn" id="btn-rules-export" type="button">Xuat Rules</button>
       <button class="btn" id="btn-rules-import" type="button">Nhap Rules</button>
       <input type="file" id="rules-file" accept="application/json,.json" style="display:none">
+    </div>
+    <div class="rule-form" style="margin-top:14px">
+      <select id="pkt-filter-dir" aria-label="packet dir filter">
+        <option value="">dir: all</option><option value="c2s">c2s</option><option value="s2c">s2c</option>
+      </select>
+      <input id="pkt-filter-dst" placeholder="loc dst (vd 10018)" aria-label="packet dst filter">
+      <label class="feat-sub chk"><input id="pkt-filter-rudp" type="checkbox"> chi RUDP</label>
+      <label class="feat-sub chk"><input id="pkt-auto" type="checkbox"> auto 2s</label>
       <button class="btn" id="btn-packets-refresh" type="button">Tai Packets</button>
       <button class="btn danger" id="btn-packets-clear" type="button">Xoa Packets</button>
     </div>

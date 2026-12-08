@@ -179,6 +179,100 @@
           }
         }
       }
+    },
+    "/api/v1/profiles": {
+      "get": {
+        "summary": "profiles",
+        "security": [{ "ApiKey": [] }],
+        "responses": {
+          "200": { "description": "Berjaya" },
+          "401": { "description": "API key tidak sah" }
+        }
+      }
+    },
+    "/api/v1/rules": {
+      "get": {
+        "summary": "rules",
+        "security": [{ "ApiKey": [] }],
+        "responses": {
+          "200": { "description": "Berjaya" },
+          "401": { "description": "API key tidak sah" }
+        }
+      },
+      "post": {
+        "summary": "add rule",
+        "security": [{ "ApiKey": [] }],
+        "responses": {
+          "201": { "description": "Created" },
+          "400": { "description": "Input tidak sah" },
+          "401": { "description": "API key tidak sah" }
+        }
+      },
+      "delete": {
+        "summary": "delete rule",
+        "security": [{ "ApiKey": [] }],
+        "responses": {
+          "200": { "description": "Berjaya" },
+          "401": { "description": "API key tidak sah" },
+          "404": { "description": "Tidak dijumpai" }
+        }
+      }
+    },
+    "/api/v1/rules/reset": {
+      "post": {
+        "summary": "reset rules",
+        "security": [{ "ApiKey": [] }],
+        "responses": { "200": { "description": "Berjaya" }, "401": { "description": "API key tidak sah" } }
+      }
+    },
+    "/api/v1/rules/toggle": {
+      "post": {
+        "summary": "toggle rule",
+        "security": [{ "ApiKey": [] }],
+        "responses": { "200": { "description": "Berjaya" }, "401": { "description": "API key tidak sah" }, "404": { "description": "Tidak dijumpai" } }
+      }
+    },
+    "/api/v1/rules/export": {
+      "get": {
+        "summary": "export rules",
+        "security": [{ "ApiKey": [] }],
+        "responses": { "200": { "description": "Berjaya" }, "401": { "description": "API key tidak sah" } }
+      }
+    },
+    "/api/v1/rules/import": {
+      "post": {
+        "summary": "import rules",
+        "security": [{ "ApiKey": [] }],
+        "responses": { "200": { "description": "Berjaya" }, "401": { "description": "API key tidak sah" } }
+      }
+    },
+    "/api/v1/packets": {
+      "get": {
+        "summary": "packets",
+        "security": [{ "ApiKey": [] }],
+        "responses": { "200": { "description": "Berjaya" }, "401": { "description": "API key tidak sah" } }
+      }
+    },
+    "/api/v1/packets/clear": {
+      "post": {
+        "summary": "clear packets",
+        "security": [{ "ApiKey": [] }],
+        "responses": { "200": { "description": "Berjaya" }, "401": { "description": "API key tidak sah" } }
+      }
+    },
+    "/api/v1/rudp/status": {
+      "get": {
+        "summary": "RUDP sessions and TEA key status",
+        "security": [{ "ApiKey": [] }],
+        "responses": { "200": { "description": "Berjaya" }, "401": { "description": "API key tidak sah" } }
+      }
+    },
+    "/api/v1/rudp/key": {
+      "post": {
+        "summary": "set or clear runtime QQ-TEA session key",
+        "security": [{ "ApiKey": [] }],
+        "responses": { "200": { "description": "Berjaya" }, "400": { "description": "Input tidak sah" }, "401": { "description": "API key tidak sah" } }
+      }
     }
   },
   "components": {
